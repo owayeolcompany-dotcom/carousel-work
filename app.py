@@ -175,6 +175,21 @@ class UpdWorker(QObject):
             self.done.emit(0, "", str(exc))
 
 
+class PairWorker(QObject):
+    log = Signal(str)
+    done = Signal(str, str)
+
+    def __init__(self, name, pw):
+        super().__init__()
+        self.name, self.pw, self.halt = name, pw, False
+
+    def run(self):
+        try:
+            self.done.emit(phone.wireless_pair(self.name, self.pw, lambda: self.halt, self.log.emit), "")
+        except Exception as exc:
+            self.done.emit("", str(exc))
+
+
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -600,12 +615,93 @@ class Main(QMainWindow):
         row.addWidget(ref)
         row_w = QWidget()
         row_w.setLayout(row)
-        guide = label("① 폰 «설정 → 휴대전화 정보 → 소프트웨어 정보»에서 «빌드번호»를 7번 누르세요.\n"
-                      "② «설정 → 개발자 옵션»에서 «USB 디버깅»을 켜세요.\n"
-                      "③ USB 케이블로 PC에 꽂고, 폰에 뜨는 «USB 디버깅 허용»에서 «항상 허용»을 누르세요.\n"
-                      "④ 아래 «다시 찾기»를 누르세요. (안드로이드 폰만 됩니다)", "sub")
-        return page(label("폰 연결", "h1"), card(label("연결 방법", "h2"), guide),
-                    card(label("연결 도구", "h2"), self.adb_state, label("연결된 폰", "h2"), self.dev_list, row_w))
+        guide = label("1. «설정 → 개발자 옵션»에서 «USB 디버깅»을 켜세요.\n"
+                      "2. USB 케이블로 PC에 꽂고, 폰에 뜨는 «USB 디버깅 허용»에서 «항상 허용»을 누르세요.\n"
+                      "3. 아래 «다시 찾기»를 누르세요.", "sub")
+        self.qr_img = QLabel()
+        self.qr_img.setAlignment(Qt.AlignCenter)
+        self.qr_img.setStyleSheet("background:white;")
+        self.qr_msg = label("", "sub")
+        qr_btn = QPushButton("📷 QR 만들기")
+        qr_btn.setObjectName("soft")
+        qr_btn.clicked.connect(self.make_qr)
+        wguide = label("케이블 없이 와이파이로 연결해요 (안드로이드 11 이상).\n"
+                       "1. 폰과 이 컴퓨터를 같은 와이파이에 연결하세요.\n"
+                       "2. «설정 → 개발자 옵션 → 무선 디버깅»을 켜고, 그 글자를 눌러 안으로 들어가세요.\n"
+                       "3. «QR 코드로 기기 페어링»을 누르고, 아래 «QR 만들기»로 나온 그림을 폰으로 찍으세요.\n"
+                       "4. 잠시 뒤 «연결됐어요»가 뜨면 끝이에요.", "sub")
+        iphone = label("아이폰은 이 프로그램과 연결할 수 없어요.\n\n"
+                       "• 아이폰에는 «개발자 옵션»·«USB 디버깅»·«무선 디버깅» 설정이 아예 없어요. 그래서 찾아도 안 보이는 게 정상이에요.\n"
+                       "• 애플은 다른 프로그램이 아이폰 화면을 대신 누르고 넘기는 길을 막아 두었어요.\n"
+                       "• 전자책 35쪽에도 «안드로이드 폰만 됩니다 · 아이폰은 불가능합니다»라고 적혀 있어요.\n\n"
+                       "그래서 쿠키작업을 하시려면 중고 안드로이드 폰 한 대를 쿠키작업 전용으로 쓰는 방법을 권해요. "
+                       "인스타 계정은 아이폰과 안드로이드에 같이 로그인해 둘 수 있어요.\n"
+                       "카드 만들기(홈 2번)는 폰 없이 이 컴퓨터에서 되니까 아이폰이어도 그대로 쓸 수 있어요.", "sub")
+        dev_opt = label("먼저 한 번만: 폰 «설정 → 휴대전화 정보 → 소프트웨어 정보»에서 «빌드번호»를 7번 누르세요. "
+                        "«개발자 모드를 켰습니다»가 뜨면 «설정» 맨 아래에 «개발자 옵션»이 생겨요.", "sub")
+        self.os_android = QWidget()
+        self.os_android.setObjectName("plain")
+        av = QVBoxLayout(self.os_android)
+        av.setContentsMargins(0, 0, 0, 0)
+        av.setSpacing(20)
+        av.addWidget(card(label("① 개발자 옵션 켜기", "h2"), dev_opt))
+        av.addWidget(card(label("② 📶 무선으로 연결 (QR) — 케이블 없이", "h2"), wguide, qr_btn, self.qr_img, self.qr_msg))
+        av.addWidget(card(label("② 🔌 또는 USB 케이블로 연결", "h2"), guide))
+        av.addWidget(card(label("연결 도구", "h2"), self.adb_state, label("연결된 폰", "h2"), self.dev_list, row_w))
+        self.os_iphone = card(label("🍎 아이폰 연결", "h2"), iphone)
+        self.os_btns = {}
+        seg = QHBoxLayout()
+        for key, text in (("android", "🤖 안드로이드"), ("iphone", "🍎 아이폰")):
+            b = QPushButton(text)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.pick_os(k))
+            self.os_btns[key] = b
+            seg.addWidget(b)
+        seg_w = QWidget()
+        seg_w.setObjectName("plain")
+        seg_w.setLayout(seg)
+        self.pick_os("android")
+        return page(label("폰 연결", "h1"), label("내 폰 종류를 먼저 고르세요.", "sub"), seg_w,
+                    self.os_android, self.os_iphone)
+
+    def pick_os(self, key):
+        for k, b in self.os_btns.items():
+            b.setChecked(k == key)
+        self.os_android.setVisible(key == "android")
+        self.os_iphone.setVisible(key == "iphone")
+
+    def make_qr(self):
+        if not phone.adb_path():
+            self.install_adb()
+            if not phone.adb_path():
+                return
+        if getattr(self, "pair_worker", None):
+            self.pair_worker.halt = True
+            self.pair_thread.quit()
+            self.pair_thread.wait()
+        text, name, pw = phone.qr_payload()
+        png = phone.qr_png(text, pipeline.DATA / "pair_qr.png")
+        self.qr_img.setPixmap(QPixmap(str(png)).scaledToWidth(320, Qt.SmoothTransformation))
+        self.qr_msg.setText("폰의 «QR 코드로 기기 페어링» 화면으로 이 그림을 찍어 주세요. (3분 안에)")
+        self.pair_thread = QThread()
+        self.pair_worker = PairWorker(name, pw)
+        self.pair_worker.moveToThread(self.pair_thread)
+        self.pair_thread.started.connect(self.pair_worker.run)
+        self.pair_worker.log.connect(self.qr_msg.setText)
+        self.pair_worker.done.connect(self.pair_done)
+        self.pair_thread.start()
+
+    def pair_done(self, addr, err):
+        self.pair_thread.quit()
+        self.pair_thread.wait()
+        self.pair_worker = None
+        self.qr_img.clear()
+        if err:
+            self.qr_msg.setText("❌ " + err)
+            return
+        self.qr_msg.setText(f"✅ 연결됐어요 ({addr}). 다음부터는 폰의 무선 디버깅만 켜 두면 «다시 찾기»로 이어져요.")
+        self.refresh_phones()
 
     def open_phone(self):
         self.go(self.phone_pg)

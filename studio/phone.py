@@ -265,3 +265,57 @@ def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: flo
                     slots.append((t, s, m))
                     break
     return sorted(slots)
+
+
+# ---------- 무선 연결 (QR) — 안드로이드 11 이상 «무선 디버깅 → QR 코드로 기기 페어링» ----------
+def qr_payload() -> tuple[str, str, str]:
+    """(QR 글, 서비스 이름, 비밀번호)."""
+    name = f"insta-studio-{random.randint(1000, 9999)}"
+    pw = f"{random.randint(0, 999999):06d}"
+    return f"WIFI:T:ADB;S:{name};P:{pw};;", name, pw
+
+
+def qr_png(text: str, path: Path) -> Path:
+    import qrcode
+    img = qrcode.make(text, box_size=10, border=3)
+    img.save(str(path))
+    return path
+
+
+def _mdns() -> list[tuple[str, str, str]]:
+    rows = []
+    for line in _adb("mdns", "services").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1].startswith("_adb-tls"):
+            rows.append((parts[0], parts[1], parts[2]))
+    return rows
+
+
+def wireless_pair(name: str, pw: str, stop: Callable[[], bool], log: Callable[[str], None],
+                  timeout: int = 180) -> str:
+    """폰이 QR 을 찍을 때까지 기다렸다가 짝짓고 연결한다. 돌려주는 값은 연결된 주소."""
+    end = time.time() + timeout
+    log("폰에서 QR 을 찍어 주세요…")
+    addr = ""
+    while time.time() < end and not stop():
+        hit = [a for n, t, a in _mdns() if n == name and "pairing" in t]
+        if hit:
+            addr = hit[0]
+            break
+        time.sleep(1.5)
+    if not addr:
+        raise PhoneError("시간 안에 QR 을 찍지 않았어요. 다시 «QR 만들기»를 눌러 주세요.")
+    log("짝짓는 중…")
+    out = _adb("pair", addr, pw, timeout=30)
+    if "Successfully paired" not in out:
+        raise PhoneError("짝짓기에 실패했어요: " + out.strip()[:200])
+    ip = addr.rsplit(":", 1)[0]
+    log("연결하는 중…")
+    while time.time() < end and not stop():
+        hit = [a for _n, t, a in _mdns() if "connect" in t and a.rsplit(":", 1)[0] == ip]
+        if hit:
+            out = _adb("connect", hit[0], timeout=20)
+            if "connected" in out:
+                return hit[0]
+        time.sleep(1.5)
+    raise PhoneError("짝짓기는 됐는데 연결을 못 했어요. 폰의 «무선 디버깅»이 켜져 있는지 보고 «다시 찾기»를 누르세요.")
