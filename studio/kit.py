@@ -65,6 +65,14 @@ def youtube_search(keyword: str, n: int = 20) -> list[dict]:
     return r.get("rows") or []
 
 
+def search(keyword: str, platform: str, n: int = 30) -> list[dict]:
+    """틱허브 검색(볼케이노킷 경유). platform: youtube · instagram · tiktok."""
+    r = _post("/tikhub", {"op": "search", "args": {"keyword": keyword, "platform": platform, "n": n}})
+    if not r.get("ok"):
+        raise KitError(f"{platform} 검색 실패: " + str(r.get("err") or r))
+    return r.get("rows") or []
+
+
 def youtube_details(video_id: str) -> dict:
     r = _post("/tikhub", {"op": "youtube_details", "args": {"video_id": video_id}})
     return r if r.get("ok") else {}

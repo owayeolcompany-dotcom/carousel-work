@@ -128,17 +128,17 @@ class Worker(QObject):
 
 
 class RecWorker(QObject):
-    done = Signal(list, str)
+    done = Signal(str, list, str)       # 탭 열쇠, 결과, 오류
 
-    def __init__(self, topic):
+    def __init__(self, key, fn):
         super().__init__()
-        self.topic = topic
+        self.key, self.fn = key, fn
 
     def run(self):
         try:
-            self.done.emit(recommend.recommend(self.topic), "")
+            self.done.emit(self.key, self.fn(), "")
         except Exception as exc:
-            self.done.emit([], str(exc))
+            self.done.emit(self.key, [], str(exc))
 
 
 class CookieWorker(QObject):
@@ -181,7 +181,6 @@ class Main(QMainWindow):
         self.setWindowTitle("인스타 오토 스튜디오")
         self.resize(1280, 900)
         self.s = load_settings()
-        self.recs: list[dict] = []
         self.rec_page = 0
         self.stack = QStackedWidget()
         self.home = self.build_home()
@@ -258,14 +257,33 @@ class Main(QMainWindow):
     def build_make(self):
         self.rec_box = QVBoxLayout()
         self.rec_box.setSpacing(10)
-        self.rec_msg = label("「추천 받기」를 누르면 계정 주제에 맞는 인기 뉴스 영상을 찾아 드려요.", "sub")
+        self.rec_cache: dict[str, list] = {}
+        self.rec_page = 0
+        self.rec_key = "yt"
+        self.rec_title = label("오늘의 추천 소재", "h2")
+        self.rec_msg = label("탭을 고르면 그 분야에서 요즘 잘 터진 소재를 찾아 드려요.", "sub")
+        tabs = QGridLayout()
+        tabs.setSpacing(8)
+        self.rec_tab_btns = {}
+        items = [("yt", "📺 유튜브 인기 뉴스"), ("ig:내주제", "🔥 인스타 · 내 주제")] + \
+                [(f"ig:{n}", f"🔥 {n}") for n, _ in recommend.INSTA_TABS]
+        for i, (key, text) in enumerate(items):
+            b = QPushButton(text)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.pick_tab(k))
+            self.rec_tab_btns[key] = b
+            tabs.addWidget(b, i // 4, i % 4)
+        tabs_w = QWidget()
+        tabs_w.setObjectName("plain")
+        tabs_w.setLayout(tabs)
         top = QHBoxLayout()
-        top.addWidget(label("오늘의 추천 소재", "h2"))
+        top.addWidget(self.rec_title)
         top.addStretch(1)
         self.rec_btn = QPushButton("↻ 추천 받기")
         self.rec_btn.clicked.connect(self.load_recs)
         top.addWidget(self.rec_btn)
-        rec_card = card(top, self.rec_msg, self.rec_box)
+        rec_card = card(top, tabs_w, self.rec_msg, self.rec_box)
         self.link = QLineEdit()
         self.link.setPlaceholderText("여기에 유튜브 링크를 붙여 넣으세요")
         self.account = QLineEdit(self.s["account"])
@@ -274,47 +292,122 @@ class Main(QMainWindow):
         self.start = QPushButton("▶  캐러셀 만들기 시작")
         self.start.setObjectName("big")
         self.start.clicked.connect(self.begin)
+        self.pick_tab("yt", fetch=False)
         return page(label("유튜브 영상 다시 만들기", "h1"),
                     label("조회수 높은 뉴스 영상의 내용으로 새 캐러셀(썸네일 1장 + 본문 8장 이상)을 만들어요.", "sub"),
                     rec_card, link_card, self.start,
                     label("버튼을 누르면 끝날 때까지 기다리기만 하면 됩니다 (보통 15~30분).", "sub"))
 
-    def load_recs(self):
-        if self.recs and self.rec_page * 4 + 4 < len(self.recs):
-            self.rec_page += 1
+    def rec_fn(self, key):
+        topic = self.s.get("topic", "")
+        if key == "yt":
+            return lambda: recommend.recommend(topic)
+        if key.startswith("yt:"):
+            return lambda q=key[3:]: recommend.recommend(q, by_views=False)
+        name = key[3:]
+        words = dict(recommend.INSTA_TABS).get(name) or [w.strip() for w in topic.split(",") if w.strip()] or [topic]
+        return lambda: recommend.insta_hot(words)
+
+    def pick_tab(self, key, fetch=True):
+        for k, b in self.rec_tab_btns.items():
+            b.setChecked(k == key)
+        self.rec_key, self.rec_page = key, 0
+        if key in self.rec_cache:
             return self.show_recs()
+        self.clear_recs()
+        if key == "yt":
+            self.rec_msg.setText(f"«{self.s.get('topic', '')}» 주제의 인기 뉴스 영상을 찾아 드려요. «추천 받기»를 누르세요.")
+        if fetch:
+            self.fetch_recs(key)
+
+    def fetch_recs(self, key):
+        if getattr(self, "rec_busy", False):
+            return
+        self.rec_busy = True
         self.rec_btn.setEnabled(False)
-        self.rec_msg.setText(f"«{self.s['topic']}» 인기 뉴스 영상을 찾는 중이에요…")
+        name = "유튜브 인기 뉴스" if key == "yt" else (f"«{key[3:]}» 관련 유튜브 뉴스" if key.startswith("yt:")
+                                                      else f"인스타 «{key[3:]}» 요즘 터진 릴스")
+        self.rec_msg.setText(f"{name}를 찾는 중이에요… (10~30초)")
         self.rt = QThread()
-        self.rw = RecWorker(self.s["topic"])
+        self.rw = RecWorker(key, self.rec_fn(key))
         self.rw.moveToThread(self.rt)
         self.rt.started.connect(self.rw.run)
         self.rw.done.connect(self.got_recs)
         self.rw.done.connect(self.rt.quit)
         self.rt.start()
 
-    def got_recs(self, rows, err):
-        self.rec_btn.setEnabled(True)
-        self.rec_btn.setText("↻ 다른 소재 보기")
-        if err:
-            self.rec_msg.setText("추천을 못 받았어요: " + err)
-            return
-        self.recs, self.rec_page = rows, 0
-        self.show_recs()
+    def load_recs(self):
+        rows = self.rec_cache.get(self.rec_key)
+        if rows and self.rec_page * 4 + 4 < len(rows):
+            self.rec_page += 1
+            return self.show_recs()
+        self.rec_cache.pop(self.rec_key, None)
+        self.rec_page = 0
+        self.fetch_recs(self.rec_key)
 
-    def show_recs(self):
+    def got_recs(self, key, rows, err):
+        self.rec_busy = False
+        self.rec_btn.setEnabled(True)
+        if err:
+            if key == self.rec_key:
+                self.rec_msg.setText("추천을 못 받았어요: " + err)
+            return
+        self.rec_cache[key] = rows
+        if key == self.rec_key:
+            self.rec_page = 0
+            self.show_recs()
+
+    def clear_recs(self):
         while self.rec_box.count():
             w = self.rec_box.takeAt(0).widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
-        chunk = self.recs[self.rec_page * 4:self.rec_page * 4 + 4]
-        self.rec_msg.setText("아직 안 쓴 소재만 골랐어요. 하나를 누르세요." if chunk else "추천할 새 소재가 없어요. 설정에서 주제를 바꿔 보세요.")
-        for i, r in enumerate(chunk, 1):
-            b = QPushButton(f"{i}.  {r['title'][:46]}\n     {r['channel']} · 조회수 {r['views']:,}회")
+
+    def show_recs(self):
+        self.clear_recs()
+        rows = self.rec_cache.get(self.rec_key, [])
+        chunk = rows[self.rec_page * 4:self.rec_page * 4 + 4]
+        more = len(rows) > self.rec_page * 4 + 4
+        self.rec_btn.setText("↻ 다른 소재 보기" if more else "↻ 새로 찾기")
+        insta = self.rec_key.startswith("ig:")
+        if not chunk:
+            self.rec_msg.setText("추천할 새 소재가 없어요. 다른 탭을 눌러 보세요.")
+        elif insta:
+            self.rec_msg.setText("인스타에서 요즘 잘 터진 릴스예요. 하나를 누르면 같은 내용의 유튜브 뉴스를 찾아 드려요.")
+        elif self.rec_key.startswith("yt:"):
+            self.rec_msg.setText(f"«{self.rec_key[3:]}» 관련 유튜브 뉴스예요. 하나를 누르면 아래 링크에 들어가요.")
+        else:
+            self.rec_msg.setText("아직 안 쓴 소재만 골랐어요. 하나를 누르세요.")
+        for i, r in enumerate(chunk, self.rec_page * 4 + 1):
+            if insta:
+                age = "" if r["age"] > 3000 else f" · {r['age']:.0f}일 전"
+                sub = f"{r['channel']} · 조회수 {r['views']:,}회" + (f" · 좋아요 {r['likes']:,}" if r["likes"] else "") + age
+            else:
+                sub = f"{r['channel']} · 조회수 {r['views']:,}회"
+            b = QPushButton(f"{i}.  {r['title'][:46]}\n     {sub}")
             b.setObjectName("pick")
             b.setCheckable(True)
-            b.clicked.connect(lambda _=False, b=b, u=r["url"]: self.choose(b, u))
+            if insta:
+                b.clicked.connect(lambda _=False, r=r: self.from_insta(r))
+            else:
+                b.clicked.connect(lambda _=False, b=b, u=r["url"]: self.choose(b, u))
             self.rec_box.addWidget(b)
+
+    def from_insta(self, r):
+        q = recommend.topic_words(r["title"]) or recommend.topic_words(r["text"])
+        if not q:
+            QMessageBox.information(self, "소재", "이 릴스에서 검색어를 뽑지 못했어요. 다른 걸 골라 주세요.")
+            return
+        key = "yt:" + q
+        for b in self.rec_tab_btns.values():
+            b.setChecked(False)
+        self.rec_key, self.rec_page = key, 0
+        self.clear_recs()
+        if key in self.rec_cache:
+            return self.show_recs()
+        self.fetch_recs(key)
 
     def choose(self, btn, url):
         for i in range(self.rec_box.count()):
@@ -454,7 +547,7 @@ class Main(QMainWindow):
             self.s.update(account=self.set_acc.text().strip(), topic=self.set_topic.text().strip())
             save_settings(self.s)
             self.account.setText(self.s["account"])
-            self.recs = []
+            self.rec_cache = {}
             QMessageBox.information(self, "저장", "저장했어요.")
         save.clicked.connect(do)
 
