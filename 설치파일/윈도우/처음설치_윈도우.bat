@@ -10,8 +10,7 @@ echo [2/3] 필요한 패키지 설치 중...
 python -m pip install -r carousel-work\requirements.txt || (pause & exit /b 1)
 echo [3/3] 바탕화면 아이콘 만드는 중...
 set "CW=%CD%\carousel-work"
-powershell -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut($d+'\인스타 캐러셀.lnk'); $s.TargetPath=$env:CW; $s.IconLocation=$env:CW+'\아이콘\insta.ico,0'; $s.Save()"
+powershell -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); $pw=(Get-Command python).Source -replace 'python.exe$','pythonw.exe'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($d+'\인스타 캐러셀.lnk'); $s.TargetPath=$pw; $s.Arguments='app.py'; $s.WorkingDirectory=$env:CW; $s.IconLocation=$env:CW+'\아이콘\insta.ico,0'; $s.Save()"
 echo.
-echo 설치 완료! 바탕화면의 «인스타 캐러셀» 아이콘을 누르고 윈도우\실행_윈도우.bat 을 더블클릭하세요.
-explorer carousel-work\윈도우
+echo 설치 완료! 바탕화면의 «인스타 캐러셀» 아이콘을 누르면 프로그램이 켜집니다.
 pause

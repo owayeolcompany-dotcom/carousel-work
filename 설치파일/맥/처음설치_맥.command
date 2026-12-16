@@ -10,9 +10,8 @@ echo "[2/3] 필요한 패키지 설치 중..."
 python3 -m pip install -r carousel-work/requirements.txt || { read -r -p "오류. 엔터..."; exit 1; }
 chmod +x carousel-work/맥/*.command
 echo "[3/3] 바탕화면 아이콘 만드는 중..."
-osascript -e 'tell application "Finder" to make alias file to (POSIX file "'"$HOME"'/Desktop/carousel-work") at (path to desktop folder) with properties {name:"인스타 캐러셀"}' >/dev/null
+osascript -e 'tell application "Finder" to make alias file to (POSIX file "'"$HOME"'/Desktop/carousel-work/맥/실행_맥.command") at (path to desktop folder) with properties {name:"인스타 캐러셀"}' >/dev/null
 osascript -l JavaScript -e 'ObjC.import("AppKit"); var h=$.NSHomeDirectory().js; var img=$.NSImage.alloc.initWithContentsOfFile(h+"/Desktop/carousel-work/아이콘/insta.png"); $.NSWorkspace.sharedWorkspace.setIconForFileOptions(img, h+"/Desktop/인스타 캐러셀", 0);' >/dev/null
 echo ""
-echo "설치 완료! 바탕화면 carousel-work/맥/실행_맥.command 를 더블클릭하세요."
-open carousel-work/맥
+echo "설치 완료! 바탕화면의 «인스타 캐러셀» 아이콘을 누르면 프로그램이 켜집니다."
 read -r -p "엔터를 누르면 닫힙니다..."
