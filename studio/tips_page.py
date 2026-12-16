@@ -1,255 +1,273 @@
-"""app.py 용 4번 타일(꿀팁 정보 캐러셀) 화면 구현.
-
-app.py 의 Main 클래스에 그대로 메서드로 합치거나, 믹스인으로 상속해 사용할 수 있다.
-"""
+"""04 정보성(꿀팁) 캐러셀 화면 — 주제·참고 채널/링크 → 전문가 채널 발굴 → 조회수 높은 영상 → 7~9장 제작."""
 from __future__ import annotations
 
-import time
-from PySide6.QtCore import QThread
+from typing import Callable
+
+from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QHBoxLayout,
-    QLineEdit,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget, QFrame,
 )
 
+try:
+    from . import tips
+except ImportError:
+    import tips  # type: ignore
 
-class TipsPageMixin:
-    """4. 꿀팁 정보 캐러셀 화면 (계정 주제·참고 링크 질문 → 전문가 채널 추천/선택 → 고조회수 소재 → 7~9장 제작)."""
 
-    def build_tips(self):
-        self.tips_topic = QLineEdit(self.s.get("tips_topic") or self.s.get("topic", ""))
-        self.tips_topic.setPlaceholderText("예: 법률 상식, 자동차 정비, 생활 꿀팁")
+def _label(text: str, name: str = "", wrap: bool = True) -> QLabel:
+    lb = QLabel(text)
+    if name:
+        lb.setObjectName(name)
+    lb.setWordWrap(wrap)
+    return lb
 
-        self.tips_ref = QLineEdit(self.s.get("tips_ref", ""))
-        self.tips_ref.setPlaceholderText("참고할 채널명이나 링크 (없으면 비워 두세요 — 전문가 채널을 찾아 드려요)")
 
-        self.tips_account = QLineEdit(self.s.get("account", ""))
+def _card(*widgets) -> QFrame:
+    f = QFrame()
+    f.setObjectName("card")
+    v = QVBoxLayout(f)
+    v.setContentsMargins(28, 24, 28, 24)
+    v.setSpacing(14)
+    for w in widgets:
+        v.addWidget(w) if isinstance(w, QWidget) else v.addLayout(w)
+    return f
 
-        btn_row = QHBoxLayout()
-        self.tips_find_ch_btn = QPushButton("🔍 전문가 채널 찾기")
-        self.tips_find_ch_btn.setObjectName("soft")
-        self.tips_find_ch_btn.clicked.connect(lambda: self.fetch_tip_channels(more=False))
 
-        self.tips_more_ch_btn = QPushButton("➕ 같은 분야 채널 더 찾기")
-        self.tips_more_ch_btn.setEnabled(False)
-        self.tips_more_ch_btn.clicked.connect(lambda: self.fetch_tip_channels(more=True))
+class _ChannelWorker(QObject):
+    done = Signal(list, str)
 
-        btn_row.addWidget(self.tips_find_ch_btn, 2)
-        btn_row.addWidget(self.tips_more_ch_btn, 1)
-        btn_row_w = QWidget()
-        btn_row_w.setObjectName("plain")
-        btn_row_w.setLayout(btn_row)
+    def __init__(self, topic: str, ref_input: str, exclude: list[str]):
+        super().__init__()
+        self.topic, self.ref_input, self.exclude = topic, ref_input, exclude
 
-        step1 = self._card(
-            self._label("① 내 계정 주제와 참고 채널/링크를 알려주세요", "h2"),
-            self._label("정한 주제의 결이 흐트러지지 않게 같은 분야의 전문가 채널(변호사·노무사·의사·정비사 등)만 찾아요.", "sub"),
-            self._label("내 계정 주제", "h3"),
-            self.tips_topic,
-            self._label("참고할 채널이나 링크 (선택)", "h3"),
-            self.tips_ref,
-            btn_row_w,
-        )
+    def run(self):
+        try:
+            self.done.emit(tips.find_expert_channels(self.topic, self.ref_input, self.exclude), "")
+        except Exception as exc:
+            self.done.emit([], str(exc))
 
-        self.tips_ch_msg = self._label("위에서 주제를 적고 «전문가 채널 찾기»를 누르세요. 링크가 없어도 반응 좋은 채널을 골라 드려요.", "sub")
-        self.tips_ch_box = QVBoxLayout()
-        self.tips_ch_box.setSpacing(8)
-        self.tips_channels: list[dict] = []
-        self.tips_ch_checks: list[QCheckBox] = []
 
-        self.tips_find_vid_btn = QPushButton("🔥 고른 채널에서 조회수 높았던 소재 찾기")
-        self.tips_find_vid_btn.setObjectName("soft")
-        self.tips_find_vid_btn.setEnabled(False)
-        self.tips_find_vid_btn.clicked.connect(self.fetch_tip_videos)
+class _VideoWorker(QObject):
+    done = Signal(list, str)
 
-        step2 = self._card(
-            self._label("② 반응 좋은 전문가 채널 고르기", "h2"),
-            self.tips_ch_msg,
-            self.tips_ch_box,
-            self.tips_find_vid_btn,
-        )
+    def __init__(self, topic: str, channels: list[str]):
+        super().__init__()
+        self.topic, self.channels = topic, channels
 
-        self.tips_vid_msg = self._label("채널을 고른 뒤 위 버튼을 누르면 조회수가 높았던 꿀팁 영상을 보여 드려요.", "sub")
-        self.tips_vid_box = QVBoxLayout()
-        self.tips_vid_box.setSpacing(8)
-        step3 = self._card(
-            self._label("③ 조회수 높았던 꿀팁 소재 고르기", "h2"),
-            self.tips_vid_msg,
-            self.tips_vid_box,
-        )
+    def run(self):
+        try:
+            self.done.emit(tips.find_tip_videos(self.topic, self.channels), "")
+        except Exception as exc:
+            self.done.emit([], str(exc))
 
-        self.tips_link = QLineEdit()
-        self.tips_link.setPlaceholderText("여기에 유튜브 링크를 붙여 넣거나 위 소재를 누르세요")
-        self.tips_start = QPushButton("▶  꿀팁 캐러셀 만들기 시작 (7~9장 황금 공식)")
-        self.tips_start.setObjectName("big")
-        self.tips_start.clicked.connect(self.begin_tips)
 
-        step4 = self._card(
-            self._label("④ 선택한 소재 링크 & 내 계정 이름", "h2"),
-            self.tips_link,
-            self._label("내 계정 이름", "h3"),
-            self.tips_account,
-        )
+class TipsPage(QScrollArea):
+    """4번 메뉴: 꿀팁 정보 캐러셀 (7~9장 황금 공식)."""
 
-        return self._page(
-            self._label("꿀팁 정보 캐러셀", "h1"),
-            self._label("저장·공유가 잘 되는 7~9장 황금 공식으로 정보성 캐러셀을 만들어요.", "sub"),
-            step1,
-            step2,
-            step3,
-            step4,
-            self.tips_start,
-        )
+    def __init__(self, get_settings: Callable[[], dict], save_settings: Callable[[dict], None],
+                 on_start: Callable[[str, str, str], None], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.get_settings = get_settings
+        self.save_settings = save_settings
+        self.on_start = on_start
+        self._shown_channels: list[str] = []
+        self._channel_btns: list[tuple[str, QPushButton]] = []
+        self._busy = False
+        self._ch_thread: QThread | None = None
+        self._vid_thread: QThread | None = None
 
-    def open_tips(self):
-        self.tips_account.setText(self.s.get("account", ""))
-        self.go(self.tips_pg)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        inner = QWidget()
+        v = QVBoxLayout(inner)
+        v.setContentsMargins(40, 28, 40, 40)
+        v.setSpacing(20)
 
-    def _clear_layout(self, box: QVBoxLayout):
-        while box.count():
-            w = box.takeAt(0).widget()
+        v.addWidget(_label("꿀팁 정보 캐러셀 만들기", "h1"))
+        v.addWidget(_label("계정 주제에 맞는 전문가 채널을 찾고, 조회수 높은 영상으로 7~9장 황금 공식 캐러셀을 만들어요.", "sub"))
+
+        # 1단계: 계정 주제 & 참고 채널/링크
+        s = self.get_settings()
+        self.topic_in = QLineEdit(s.get("topic", ""))
+        self.topic_in.setPlaceholderText("예: 법률 상식, 자동차 정비, 생활 꿀팁")
+        self.ref_in = QLineEdit()
+        self.ref_in.setPlaceholderText("참고할 채널 이름이나 유튜브 링크 (없으면 비워 두세요)")
+
+        ch_btns = QHBoxLayout()
+        self.find_ch_btn = QPushButton("🔍 전문가 채널 찾기")
+        self.find_ch_btn.setObjectName("soft")
+        self.find_ch_btn.clicked.connect(lambda: self.search_channels(more=False))
+        self.more_ch_btn = QPushButton("↻ 같은 분야 다른 전문가 더 찾기")
+        self.more_ch_btn.clicked.connect(lambda: self.search_channels(more=True))
+        self.more_ch_btn.setEnabled(False)
+        ch_btns.addWidget(self.find_ch_btn)
+        ch_btns.addWidget(self.more_ch_btn)
+
+        v.addWidget(_card(
+            _label("1. 내 계정 주제 (계정의 결을 유지해요)", "h2"),
+            self.topic_in,
+            _label("참고할 채널 또는 링크 (없으면 AI가 전문가 채널을 찾아 드려요)", "h3"),
+            self.ref_in,
+            ch_btns,
+        ))
+
+        # 2단계: 전문가 채널 고르기
+        self.ch_msg = _label("위에서 «전문가 채널 찾기»를 누르면 변호사·노무사·의사·정비사 같은 채널을 보여 드려요.", "sub")
+        self.ch_box = QVBoxLayout()
+        self.ch_box.setSpacing(10)
+        self.find_vid_btn = QPushButton("📺 고른 채널에서 조회수 높은 영상 찾기")
+        self.find_vid_btn.setObjectName("soft")
+        self.find_vid_btn.clicked.connect(self.search_videos)
+        v.addWidget(_card(_label("2. 참고할 전문가 채널 고르기", "h2"), self.ch_msg, self.ch_box, self.find_vid_btn))
+
+        # 3단계: 영상 고르기
+        self.vid_msg = _label("전문가 채널을 고른 뒤 «조회수 높은 영상 찾기»를 누르세요.", "sub")
+        self.vid_box = QVBoxLayout()
+        self.vid_box.setSpacing(10)
+        v.addWidget(_card(_label("3. 조회수 높은 꿀팁 영상 고르기", "h2"), self.vid_msg, self.vid_box))
+
+        # 4단계: 만들기 시작
+        self.link_in = QLineEdit()
+        self.link_in.setPlaceholderText("여기에 유튜브 링크를 붙여 넣거나 위에서 영상을 고르세요")
+        self.account_in = QLineEdit(s.get("account", ""))
+        self.start_btn = QPushButton("▶  7~9장 꿀팁 캐러셀 만들기 시작")
+        self.start_btn.setObjectName("big")
+        self.start_btn.clicked.connect(self._begin)
+        v.addWidget(_card(
+            _label("4. 유튜브 링크 · 내 계정 이름", "h2"),
+            self.link_in,
+            _label("내 계정 이름", "h3"),
+            self.account_in,
+        ))
+        v.addWidget(self.start_btn)
+        v.addStretch(1)
+        self.setWidget(inner)
+
+    def refresh_from_settings(self) -> None:
+        s = self.get_settings()
+        if not self.topic_in.text().strip():
+            self.topic_in.setText(s.get("topic", ""))
+        self.account_in.setText(s.get("account", ""))
+
+    def _clear_layout(self, lay: QVBoxLayout) -> None:
+        while lay.count():
+            w = lay.takeAt(0).widget()
             if w:
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
 
-    def fetch_tip_channels(self, more: bool = False):
-        if getattr(self, "tips_busy", False):
+    def search_channels(self, more: bool = False) -> None:
+        if self._busy:
             return
-        topic = self.tips_topic.text().strip()
+        topic = self.topic_in.text().strip()
         if not topic:
-            QMessageBox.information(self, "주제 필요", "먼저 내 계정 주제(예: 법률 상식, 자동차 정비, 생활 꿀팁)를 적어 주세요.")
+            QMessageBox.information(self, "주제 필요", "먼저 내 계정 주제(예: 자동차 정비, 법률 상식)를 적어 주세요.")
             return
-        ref = self.tips_ref.text().strip()
-        self.s["tips_topic"] = topic
-        self.s["tips_ref"] = ref
-        self._save_settings(self.s)
+        s = self.get_settings()
+        s["topic"] = topic
+        self.save_settings(s)
 
-        exclude = [c["channel"] for c in self.tips_channels] if more else []
-        self.tips_busy = True
-        self.tips_find_ch_btn.setEnabled(False)
-        self.tips_more_ch_btn.setEnabled(False)
-        self.tips_ch_msg.setText(f"«{topic}» 분야에서 반응 좋은 전문가 채널을 찾는 중이에요… (10~30초)")
-
-        from studio import tips as tips_mod
-        self.tips_rt = QThread()
-        self.tips_rw = self._rec_worker("more" if more else "init", lambda: tips_mod.find_expert_channels(topic, ref, exclude=exclude))
-        self.tips_rw.moveToThread(self.tips_rt)
-        self.tips_rt.started.connect(self.tips_rw.run)
-        self.tips_rw.done.connect(lambda k, rows, err: self._got_tip_channels(k == "more", rows, err))
-        self.tips_rw.done.connect(self.tips_rt.quit)
-        self.tips_rt.start()
-
-    def _got_tip_channels(self, more: bool, rows: list, err: str):
-        self.tips_busy = False
-        self.tips_find_ch_btn.setEnabled(True)
-        if err:
-            self.tips_ch_msg.setText("전문가 채널을 못 찾았어요: " + err)
-            return
         if not more:
-            self.tips_channels = rows
-            self._clear_layout(self.tips_ch_box)
-            self.tips_ch_checks = []
-        else:
-            existing = {c["channel"] for c in self.tips_channels}
-            rows = [r for r in rows if r["channel"] not in existing]
-            self.tips_channels.extend(rows)
+            self._shown_channels.clear()
+        self._busy = True
+        self.find_ch_btn.setEnabled(False)
+        self.more_ch_btn.setEnabled(False)
+        self.ch_msg.setText(f"«{topic}» 분야의 반응 좋은 전문가 채널을 찾는 중이에요… (15~30초)")
 
-        for r in rows:
-            why = f" — {r['reason']}" if r.get("reason") else ""
-            cb = QCheckBox(f"{r['channel']} (조회수 {r['views']:,}회 · {r['sample_title'][:32]}){why}")
-            cb.setChecked(True)
-            cb.setStyleSheet("QCheckBox{background:white;padding:8px;font-size:19px;font-weight:700;}")
-            self.tips_ch_checks.append(cb)
-            self.tips_ch_box.addWidget(cb)
+        self._ch_thread = QThread()
+        self._ch_worker = _ChannelWorker(topic, self.ref_in.text().strip(), list(self._shown_channels))
+        self._ch_worker.moveToThread(self._ch_thread)
+        self._ch_thread.started.connect(self._ch_worker.run)
+        self._ch_worker.done.connect(self._on_channels)
+        self._ch_worker.done.connect(self._ch_thread.quit)
+        self._ch_thread.start()
 
-        has_any = bool(self.tips_channels)
-        self.tips_more_ch_btn.setEnabled(has_any)
-        self.tips_find_vid_btn.setEnabled(has_any)
-        if has_any:
-            self.tips_ch_msg.setText(f"전문가 채널 {len(self.tips_channels)}개를 찾았어요. 쓸 채널만 체크한 뒤 아래 버튼을 누르세요.")
-        else:
-            self.tips_ch_msg.setText("조건에 맞는 전문가 채널을 못 찾았어요. 주제를 조금 더 구체적으로 적어 보세요.")
-
-    def fetch_tip_videos(self):
-        if getattr(self, "tips_busy", False):
-            return
-        topic = self.tips_topic.text().strip()
-        ref = self.tips_ref.text().strip()
-        selected = [c["channel"] for c, cb in zip(self.tips_channels, self.tips_ch_checks) if cb.isChecked()]
-        if not selected:
-            QMessageBox.information(self, "채널 선택", "최소 1개 이상의 전문가 채널을 체크해 주세요.")
-            return
-        self.tips_busy = True
-        self.tips_find_vid_btn.setEnabled(False)
-        self.tips_vid_msg.setText("고른 채널에서 조회수가 높았던 소재를 모으는 중이에요… (10~30초)")
-
-        from studio import tips as tips_mod
-        self.tips_vt = QThread()
-        self.tips_vw = self._rec_worker("videos", lambda: tips_mod.find_tip_videos(topic, selected, ref))
-        self.tips_vw.moveToThread(self.tips_vt)
-        self.tips_vt.started.connect(self.tips_vw.run)
-        self.tips_vw.done.connect(self._got_tip_videos)
-        self.tips_vw.done.connect(self.tips_vt.quit)
-        self.tips_vt.start()
-
-    def _got_tip_videos(self, _key: str, rows: list, err: str):
-        self.tips_busy = False
-        self.tips_find_vid_btn.setEnabled(True)
-        self._clear_layout(self.tips_vid_box)
+    def _on_channels(self, rows: list, err: str) -> None:
+        self._busy = False
+        self.find_ch_btn.setEnabled(True)
+        self.more_ch_btn.setEnabled(True)
         if err:
-            self.tips_vid_msg.setText("소재를 못 찾았어요: " + err)
+            self.ch_msg.setText("전문가 채널을 찾지 못했어요: " + err)
             return
+        self._clear_layout(self.ch_box)
+        self._channel_btns.clear()
         if not rows:
-            self.tips_vid_msg.setText("아직 안 쓴 고조회수 소재가 없어요. «같은 분야 채널 더 찾기»를 눌러 보세요.")
+            self.ch_msg.setText("새로 추천할 전문가 채널이 없어요. 주제를 조금 넓히거나 다시 눌러 보세요.")
             return
-        self.tips_vid_msg.setText("조회수가 높았던 순서대로 모았어요. 하나를 누르면 아래 링크에 들어가요.")
-        for i, r in enumerate(rows[:8], 1):
-            b = QPushButton(f"{i}.  {r['title'][:46]}\n     {r['channel']} · 조회수 {r['views']:,}회")
+        self.ch_msg.setText("원하는 채널을 여러 개 눌러 고른 뒤 아래 «조회수 높은 영상 찾기»를 누르세요.")
+        for idx, r in enumerate(rows):
+            ch = r["channel"]
+            self._shown_channels.append(ch)
+            reason = r.get("reason") or "관련 분야 전문가"
+            b = QPushButton(f"✔  {ch}\n     {reason}")
             b.setObjectName("pick")
             b.setCheckable(True)
-            b.clicked.connect(lambda _=False, btn=b, u=r["url"]: self._choose_tip_video(btn, u))
-            self.tips_vid_box.addWidget(b)
+            b.setChecked(idx < 2)
+            self._channel_btns.append((ch, b))
+            self.ch_box.addWidget(b)
 
-    def _choose_tip_video(self, btn: QPushButton, url: str):
-        for i in range(self.tips_vid_box.count()):
-            w = self.tips_vid_box.itemAt(i).widget()
-            if w and w is not btn:
+    def search_videos(self) -> None:
+        if self._busy:
+            return
+        topic = self.topic_in.text().strip()
+        if not topic:
+            QMessageBox.information(self, "주제 필요", "먼저 내 계정 주제를 적어 주세요.")
+            return
+        picked = [ch for ch, b in self._channel_btns if b.isChecked()]
+        self._busy = True
+        self.find_vid_btn.setEnabled(False)
+        self.vid_msg.setText("조회수 높은 미사용 꿀팁 영상을 찾는 중이에요… (10~20초)")
+
+        self._vid_thread = QThread()
+        self._vid_worker = _VideoWorker(topic, picked)
+        self._vid_worker.moveToThread(self._vid_thread)
+        self._vid_thread.started.connect(self._vid_worker.run)
+        self._vid_worker.done.connect(self._on_videos)
+        self._vid_worker.done.connect(self._vid_thread.quit)
+        self._vid_thread.start()
+
+    def _on_videos(self, rows: list, err: str) -> None:
+        self._busy = False
+        self.find_vid_btn.setEnabled(True)
+        if err:
+            self.vid_msg.setText("영상을 찾지 못했어요: " + err)
+            return
+        self._clear_layout(self.vid_box)
+        if not rows:
+            self.vid_msg.setText("아직 안 쓴 꿀팁 영상이 없어요. 다른 전문가 채널을 더 찾아 보세요.")
+            return
+        self.vid_msg.setText("아직 안 쓴 조회수 높은 영상이에요. 하나를 누르면 아래 링크에 들어가요.")
+        for i, r in enumerate(rows[:6], 1):
+            sub = f"{r['channel']} · 조회수 {r['views']:,}회"
+            b = QPushButton(f"{i}.  {r['title'][:46]}\n     {sub}")
+            b.setObjectName("pick")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, btn=b, url=r["url"]: self._pick_video(btn, url))
+            self.vid_box.addWidget(b)
+
+    def _pick_video(self, btn: QPushButton, url: str) -> None:
+        for i in range(self.vid_box.count()):
+            w = self.vid_box.itemAt(i).widget()
+            if w is not btn and isinstance(w, QPushButton):
                 w.setChecked(False)
         btn.setChecked(True)
-        self.tips_link.setText(url)
+        self.link_in.setText(url)
 
-    def begin_tips(self):
-        url = self.tips_link.text().strip()
-        topic = self.tips_topic.text().strip()
-        if not topic:
-            QMessageBox.information(self, "주제 필요", "내 계정 주제를 입력해 주세요.")
-            return
+    def _begin(self) -> None:
+        url = self.link_in.text().strip()
+        acc = self.account_in.text().strip()
+        topic = self.topic_in.text().strip()
         if not url:
-            QMessageBox.information(self, "링크 필요", "꿀팁 소재를 하나 고르거나 유튜브 링크를 넣어 주세요.")
+            QMessageBox.information(self, "링크 필요", "먼저 유튜브 링크를 넣거나 위에서 영상을 골라 주세요.")
             return
-        acc = self.tips_account.text().strip() or self.s["account"]
-        ref = self.tips_ref.text().strip()
-        self.s.update(account=acc, tips_topic=topic, tips_ref=ref)
-        self._save_settings(self.s)
-        self.last_mode = "tips"
-        self.busy = True
-        self.bar.setValue(0)
-        self.p_msg.setText("꿀팁 캐러셀 시작하는 중…")
-        self.t0 = self.last = time.time()
-        self.timer.start(1000)
-        self.on_progress(0, 0, "시작하는 중…")
-        self.stack.setCurrentWidget(self.run_pg)
-        self.th = QThread()
-        self.wk = self._worker(url, acc, mode="tips", topic=topic, ref_note=ref)
-        self.wk.moveToThread(self.th)
-        self.th.started.connect(self.wk.run)
-        self.wk.progress.connect(self.on_progress)
-        self.wk.finished.connect(self.on_done)
-        self.wk.failed.connect(self.on_fail)
-        self.wk.finished.connect(self.th.quit)
-        self.wk.failed.connect(self.th.quit)
-        self.th.start()
+        if not acc:
+            QMessageBox.information(self, "계정 이름 필요", "내 계정 이름을 적어 주세요.")
+            return
+        s = self.get_settings()
+        s["account"] = acc
+        if topic:
+            s["topic"] = topic
+        self.save_settings(s)
+        self.on_start(url, acc, topic)
