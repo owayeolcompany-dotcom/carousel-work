@@ -5,6 +5,16 @@ Windows와 macOS(Apple Silicon / Intel) 모두 지원합니다.
 
 ---
 
+## 0. 가장 쉬운 설치 (처음설치 파일 한 번 더블클릭)
+
+- **Windows**: [처음설치_윈도우.bat 받기](https://github.com/owayeolcompany-dotcom/carousel-work/raw/main/설치파일/윈도우/처음설치_윈도우.bat)
+- **Mac**: [처음설치_맥.command 받기](https://github.com/owayeolcompany-dotcom/carousel-work/raw/main/설치파일/맥/처음설치_맥.command)
+
+받은 파일을 더블클릭하면 바탕화면에 `carousel-work` 폴더와 **인스타 캐러셀** 아이콘이 생깁니다.  
+(Mac에서 받은 파일이 안 열리면 터미널에서 `chmod +x ~/Downloads/처음설치_맥.command` 후 우클릭 → 열기)
+
+---
+
 ## 1. 사전 준비 (최초 1회)
 
 1. **Python 3.10 이상** 설치
