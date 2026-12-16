@@ -181,11 +181,12 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
             stop: Callable[[], bool] = lambda: False, force: bool = False) -> str:
     """쿠키작업 한 번. 돌려주는 값은 한 줄 결과."""
     if not force and in_use(serial):
-        return "폰을 쓰는 중이라 이번 차례는 건너뛰었어요."
+        return "폰을 쓰는 중이라 건너뜀"
     h = Hand(serial, log, stop)
     h.sh("input", "keyevent", "224")                       # 화면 켜기
     h.sh("cmd", "media_session", "volume", "--stream", "3", "--set", "0")  # 소리 0
-    tag = re.sub(r"\s+", "", topic or "")
+    words = [w for w in re.split(r"[,/·\n]+", topic or "") if w.strip()]
+    tag = re.sub(r"\s+", "", random.choice(words)) if words else ""
     if tag and random.random() < 0.6:
         log(f"#{tag} 태그 둘러보기")
         _open(serial, f"https://www.instagram.com/explore/tags/{urllib.parse.quote(tag)}/")
@@ -196,7 +197,8 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
     log("릴스 보기 시작")
     _open(serial, "https://www.instagram.com/reels/")
     h.wait(3, 6)
-    end = time.time() + minutes * 60
+    t0 = time.time()
+    end = t0 + minutes * 60
     seen = likes = 0
     while time.time() < end and not h.stop():
         seen += 1
@@ -227,22 +229,38 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
         h.swipe_up()
     h.sh("am", "force-stop", IG)
     h.sh("input", "keyevent", "223")                       # 화면 끄기
-    return f"영상 {seen}개 보고 좋아요 {likes}번 했어요. 앱을 닫고 화면을 껐어요."
+    return f"끝: {(time.time() - t0) / 60:.0f}분, 릴스 {seen}개, 좋아요 {likes}"
 
 
 # ---------- 하루 일정 ----------
-def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: int = 9, end_h: int = 23,
-             minutes: tuple[int, int] = (10, 20), seed: float | None = None) -> list[tuple[float, str, float]]:
-    """오늘 (시작 시각, 폰, 분) 목록. 폰끼리 겹치지 않게 엇갈린다."""
+def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: float = 9, end_h: float = 23,
+             minutes: tuple[int, int] = (10, 20), fixed: list[str] | None = None,
+             seed: float | None = None) -> list[tuple[float, str, float]]:
+    """오늘 (시작 시각, 폰, 분) 목록. 폰끼리 겹치지 않게 엇갈린다.
+    fixed 가 있으면(«10:00» 같은 시각 목록) 그 시각 근처(±10분)에서 시작한다."""
     rnd = random.Random(seed)
     day0 = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     slots: list[tuple[float, str, float]] = []
+
+    def free(t, m):
+        return all(abs(t - t2) > (m2 + m) * 60 + 300 for t2, _, m2 in slots)
+
     for s in serials:
+        if fixed:
+            for hm in fixed:
+                h, mm = (int(x) for x in hm.split(":"))
+                m = rnd.uniform(*minutes)
+                for _try in range(50):
+                    t = day0 + h * 3600 + mm * 60 + rnd.uniform(-600, 600)
+                    if free(t, m):
+                        slots.append((t, s, m))
+                        break
+            continue
         for _ in range(rnd.randint(*per_day)):
+            m = rnd.uniform(*minutes)
             for _try in range(50):
                 t = day0 + rnd.uniform(start_h, end_h) * 3600
-                m = rnd.uniform(*minutes)
-                if all(abs(t - t2) > (m2 + m) * 60 + 600 for t2, _, m2 in slots):
+                if free(t, m):
                     slots.append((t, s, m))
                     break
     return sorted(slots)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
-from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
@@ -26,6 +26,21 @@ QWidget {{ background: #F4F5F7; color: #111827; font-family: '{_UI_FONT}', 'Malg
 QLabel#h1 {{ font-size: 34px; font-weight: 900; }}
 QLabel#h2 {{ font-size: 26px; font-weight: 900; }}
 QLabel#sub {{ color: #374151; font-size: 20px; }}
+QLabel#h3 {{ font-size: 19px; font-weight: 800; color: #374151; }}
+QLabel#small {{ font-size: 16px; color: #6B7280; }}
+QLabel#warn {{ font-size: 18px; color: #B45309; font-weight: 700; }}
+QFrame#prow {{ background: white; border: 2px solid #E5E7EB; border-radius: 16px; }}
+QFrame#prow QLabel, QFrame#prow QCheckBox {{ background: white; }}
+QFrame#prow QLineEdit {{ min-height: 34px; font-size: 18px; padding: 4px 10px; border-radius: 10px; }}
+QWidget#plain {{ background: transparent; }}
+QPushButton#seg {{ padding: 12px; font-size: 19px; }}
+QPushButton#seg:checked {{ border: 3px solid {G}; background: #F0FDF4; color: {G}; }}
+QPushButton#soft {{ background: #F0FDF4; border: 2px solid {G}; color: #15803D; }}
+QCheckBox#toggle {{ background: white; font-size: 19px; font-weight: 800; spacing: 10px; }}
+QCheckBox#toggle::indicator {{ width: 56px; height: 30px; border-radius: 15px; background: #D1D5DB; }}
+QCheckBox#toggle::indicator:checked {{ background: {G}; }}
+QComboBox {{ background: white; border: 2px solid #9CA3AF; border-radius: 14px; padding: 8px 16px; font-size: 21px; min-height: 52px; }}
+QPlainTextEdit#term {{ background: #0F172A; color: #E2E8F0; border-radius: 14px; padding: 12px; font-family: Consolas, 'Malgun Gothic'; font-size: 16px; }}
 QFrame#card {{ background: white; border: 2px solid #E5E7EB; border-radius: 20px; }}
 QFrame#card QLabel {{ background: white; }}
 QPushButton {{ background: white; border: 2px solid #9CA3AF; border-radius: 16px; padding: 18px; font-size: 22px; font-weight: 700; }}
@@ -495,9 +510,8 @@ class Main(QMainWindow):
         ok = [d for d in self.phones if d.state == "device"]
         self.dev_list.setText("\n".join(("✅ " if d.state == "device" else "⚠️ ") + d.label for d in self.phones)
                               or "연결된 폰이 없어요.")
-        if hasattr(self, "ck_phones"):
-            self.ck_phones.setText(f"연결된 폰 {len(ok)}대" + (": " + ", ".join(d.model for d in ok) if ok else
-                                                               " — 위 «폰 연결»에서 먼저 연결하세요."))
+        if hasattr(self, "ck_list"):
+            self.ck_render_phones()
 
     def install_adb(self):
         self.adb_state.setText("받는 중… (1분쯤 걸려요)")
@@ -508,69 +522,243 @@ class Main(QMainWindow):
             QMessageBox.warning(self, "연결 도구", str(exc))
         self.refresh_phones()
 
-    # ---------- 쿠키작업 ----------
+    # ---------- 쿠키작업 (전자책 33쪽 화면 구성) ----------
+    def ck_cfg(self) -> dict:
+        c = self.s.setdefault("cookie", {})
+        c.setdefault("phones", {})
+        c.setdefault("mode", "random")
+        c.setdefault("start", "09:00")
+        c.setdefault("end", "23:00")
+        c.setdefault("fixed", "10:00, 20:00")
+        c.setdefault("per_day", [1, 2])
+        c.setdefault("minutes", [10, 20])
+        c.setdefault("keywords", self.s.get("topic", ""))
+        return c
+
     def build_cookie(self):
-        self.ck_phones = label("", "sub")
-        self.ck_topic = QLineEdit(self.s.get("topic", ""))
+        c = self.ck_cfg()
+        # 왼쪽: 쿠키작업 할 폰 + 언제 돌릴까요?
+        self.ck_list = QVBoxLayout()
+        self.ck_list.setSpacing(10)
+        list_w = self.ck_list_w = QWidget()
+        list_w.setObjectName("plain")
+        list_w.setLayout(self.ck_list)
+        self.ck_mode_r = QPushButton("🎲 무작위 시간에")
+        self.ck_mode_f = QPushButton("🕘 시각을 직접 정해서")
+        for b in (self.ck_mode_r, self.ck_mode_f):
+            b.setCheckable(True)
+            b.setObjectName("seg")
+        self.ck_mode_r.clicked.connect(lambda: self.ck_set_mode("random"))
+        self.ck_mode_f.clicked.connect(lambda: self.ck_set_mode("fixed"))
+        seg = QHBoxLayout()
+        seg.addWidget(self.ck_mode_r)
+        seg.addWidget(self.ck_mode_f)
+        seg_w = QWidget()
+        seg_w.setObjectName("plain")
+        seg_w.setLayout(seg)
+        self.ck_start = QLineEdit(c["start"])
+        self.ck_end = QLineEdit(c["end"])
+        self.ck_fixed = QLineEdit(c["fixed"])
+        self.ck_cnt = QLineEdit(f"{c['per_day'][0]}~{c['per_day'][1]}")
+        self.ck_len = QLineEdit(f"{c['minutes'][0]}~{c['minutes'][1]}")
+        self.ck_kw = QLineEdit(c["keywords"])
+        self.ck_kw.setPlaceholderText("예: 다이어트 요리, 다이어트식단, 닭가슴살요리")
+
+        def pair(a_lab, a, b_lab, b):
+            g = QGridLayout()
+            g.addWidget(label(a_lab, "h3"), 0, 0)
+            g.addWidget(label(b_lab, "h3"), 0, 1)
+            g.addWidget(a, 1, 0)
+            g.addWidget(b, 1, 1)
+            w = QWidget()
+            w.setObjectName("plain")
+            w.setLayout(g)
+            return w
+        self.ck_rand_box = pair("하루 시작 시각", self.ck_start, "하루 끝 시각", self.ck_end)
+        self.ck_fix_box = QWidget()
+        self.ck_fix_box.setObjectName("plain")
+        fb = QVBoxLayout(self.ck_fix_box)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.addWidget(label("돌릴 시각 (쉼표로 구분 · 매번 앞뒤 10분 안에서 흔들어요)", "h3"))
+        fb.addWidget(self.ck_fixed)
+        save = QPushButton("저장")
+        save.clicked.connect(self.ck_save)
+        left = card(label("쿠키작업 할 폰", "h2"), list_w,
+                    label("언제 돌릴까요?", "h2"), seg_w, self.ck_rand_box, self.ck_fix_box,
+                    pair("하루 몇 번 (폰마다)", self.ck_cnt, "한 번에 몇 분", self.ck_len),
+                    label("내 계정 주제·검색어 (2~5개, 쉼표로)", "h3"), self.ck_kw, save)
+
+        # 오른쪽: 실행
+        self.ck_pick = QComboBox()
+        test = QPushButton("▶ 2분 시험")
+        test.setObjectName("soft")
+        test.clicked.connect(lambda: self.cookie_run(self.ck_pick.currentData(), 2, True))
+        trow = QHBoxLayout()
+        trow.addWidget(self.ck_pick, 1)
+        trow.addWidget(test)
+        trow_w = QWidget()
+        trow_w.setObjectName("plain")
+        trow_w.setLayout(trow)
+        stop = QPushButton("■ 멈추기")
+        stop.clicked.connect(self.cookie_stop)
+        self.ck_auto = QPushButton()
+        self.ck_auto.setObjectName("soft")
+        self.ck_auto.clicked.connect(self.toggle_auto)
         self.ck_plan = label("", "sub")
         self.ck_log = QPlainTextEdit()
         self.ck_log.setReadOnly(True)
-        self.ck_log.setMinimumHeight(240)
-        test = QPushButton("2분 시험 돌리기")
-        test.clicked.connect(lambda: self.cookie_run(None, 2, True))
-        self.ck_auto = QPushButton()
-        self.ck_auto.setObjectName("big")
-        self.ck_auto.clicked.connect(self.toggle_auto)
-        stop = QPushButton("지금 멈추기")
-        stop.clicked.connect(self.cookie_stop)
-        row = QHBoxLayout()
-        row.addWidget(test)
-        row.addWidget(stop)
-        row_w = QWidget()
-        row_w.setLayout(row)
+        self.ck_log.setObjectName("term")
+        self.ck_log.setMinimumHeight(300)
+        right = card(label("실행", "h2"), label("먼저 2분만 시험해 보세요", "h3"), trow_w, stop, self.ck_auto,
+                     label("쿠키작업 시작 → 처음엔 시키면 바로 돌아요. 시작을 눌러 두면 매일 정한 횟수만큼 "
+                           "시각을 바꿔 가며 돌려요. 폰을 쓰는 중이면 건너뛰고, 끝나면 앱을 닫고 화면을 꺼요.", "small"),
+                     self.ck_plan, self.ck_log)
+        cols = QHBoxLayout()
+        cols.setSpacing(18)
+        cols.addWidget(left, 1)
+        cols.addWidget(right, 1)
+        cols_w = QWidget()
+        cols_w.setObjectName("plain")
+        cols_w.setLayout(cols)
+
         self.ck_worker = None
         self.ck_queue: list = []
         self.ck_timer = QTimer(self)
         self.ck_timer.timeout.connect(self.cookie_tick)
         self.ck_timer.start(30000)
+        self.ck_set_mode(c["mode"], save=False)
         self.update_auto()
-        info = label("새 계정은 처음 2~3일 게시물 없이 이것만 돌리세요. 하루 1~2번, 한 번 10~20분, 시작 시각은 매일 달라요.\n"
-                     "폰을 쓰는 중이면 건너뛰고, 끝나면 앱을 닫고 화면을 꺼요. 소리는 0으로 해요.\n"
-                     "⚠️ 인스타는 자동 조작을 금지해요. 계정이 제한될 수 있어요.\n"
-                     "매일 자동은 이 프로그램이 켜져 있는 동안만 돌아가요.", "sub")
-        return page(label("새 계정 키우기 (쿠키작업)", "h1"), card(info, self.ck_phones,
-                    label("내 계정 주제 (이 주제 릴스 위주로 봐요)", "h2"), self.ck_topic, row_w),
-                    self.ck_auto, self.ck_plan, card(label("기록", "h2"), self.ck_log))
+        return page(label("쿠키작업", "h1"),
+                    label("등록한 폰으로 하루 여러 번, 사람처럼 릴스를 보고 가끔 좋아요를 눌러요. "
+                          "새 계정은 만든 뒤 2~3일은 게시물 없이 이것만 돌리세요.", "sub"),
+                    label("⚠️ 인스타는 자동 조작을 금지해요. 계정이 제한될 수 있어요. "
+                          "매일 자동은 이 프로그램이 켜져 있는 동안만 돌아가요.", "warn"),
+                    cols_w)
+
+    def ck_set_mode(self, mode, save=True):
+        self.ck_mode_r.setChecked(mode == "random")
+        self.ck_mode_f.setChecked(mode == "fixed")
+        self.ck_rand_box.setVisible(mode == "random")
+        self.ck_fix_box.setVisible(mode == "fixed")
+        if save:
+            self.ck_cfg()["mode"] = mode
+            save_settings(self.s)
+            self.ck_day = ""
+
+    def ck_render_phones(self):
+        c = self.ck_cfg()
+        while self.ck_list.count():
+            w = self.ck_list.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self.ck_pick.clear()
+        ok = [d for d in getattr(self, "phones", []) if d.state == "device"]
+        if not ok:
+            self.ck_list.addWidget(label("연결된 폰이 없어요. 위 «폰 연결»에서 먼저 연결하세요.", "sub"))
+        for n, d in enumerate(ok, 1):
+            pc = c["phones"].setdefault(d.serial, {"name": f"폰{n}", "on": True, "account": "", "created": ""})
+            self.ck_pick.addItem(pc["name"], d.serial)
+            row = QFrame()
+            row.setObjectName("prow")
+            row.setMinimumHeight(150)
+            g = QGridLayout(row)
+            g.addWidget(label("📱", wrap=False), 0, 0, 2, 1)
+            name = QLineEdit(pc["name"])
+            name.setFixedWidth(150)
+            g.addWidget(name, 0, 1)
+            g.addWidget(label(f"{d.model} · {d.serial}" + ("" if d.has_ig else " · 인스타 앱 없음"), "small"), 1, 1)
+            acc = QLineEdit(pc["account"])
+            acc.setPlaceholderText("계정 @아이디")
+            made = QLineEdit(pc["created"])
+            made.setPlaceholderText("만든 날 예: 12-16")
+            g.addWidget(acc, 0, 2)
+            g.addWidget(made, 1, 2)
+            tog = QCheckBox("쿠키작업")
+            tog.setObjectName("toggle")
+            tog.setChecked(pc["on"])
+            g.addWidget(tog, 0, 3, 2, 1)
+            days = self.ck_days(pc["created"])
+            if days is not None:
+                g.addWidget(label(f"만든 지 {days}일째 — " + ("아직 게시물은 올리지 마세요" if days <= 3 else "이제 올려도 돼요"),
+                                  "small"), 2, 1, 1, 3)
+
+            def keep(_=None, ser=d.serial, nm=name, ac=acc, md=made, tg=tog):
+                c["phones"][ser].update(name=nm.text().strip() or ser, account=ac.text().strip(),
+                                        created=md.text().strip(), on=tg.isChecked())
+                save_settings(self.s)
+                self.ck_day = ""
+            for w in (name, acc, made):
+                w.editingFinished.connect(keep)
+            tog.toggled.connect(keep)
+            self.ck_list.addWidget(row)
+        self.ck_list_w.setMinimumHeight(max(60, len(ok) * 172))
+
+    @staticmethod
+    def ck_days(created: str):
+        m = __import__("re").match(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$", created.strip())
+        if not m:
+            return None
+        y = int(m.group(1) or time.strftime("%Y"))
+        t = time.mktime((y, int(m.group(2)), int(m.group(3)), 0, 0, 0, 0, 0, -1))
+        return int((time.time() - t) // 86400) + 1
+
+    def ck_save(self):
+        c = self.ck_cfg()
+
+        def rng(txt, lo, hi):
+            nums = [int(x) for x in __import__("re").findall(r"\d+", txt)][:2] or [lo]
+            a, b = nums[0], nums[-1]
+            return [max(lo, min(a, b)), min(hi, max(a, b))]
+
+        def hm(txt):
+            m = __import__("re").match(r"\s*(\d{1,2})(?::(\d{2}))?\s*$", txt)
+            return f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}" if m and int(m.group(1)) < 24 else None
+        times = [hm(x) for x in self.ck_fixed.text().split(",") if x.strip()]
+        if None in times or (hm(self.ck_start.text()) is None) or (hm(self.ck_end.text()) is None):
+            QMessageBox.warning(self, "쿠키작업", "시각은 «10:00» 처럼 적어 주세요.")
+            return
+        c.update(start=hm(self.ck_start.text()), end=hm(self.ck_end.text()), fixed=", ".join(times),
+                 per_day=rng(self.ck_cnt.text(), 1, 6), minutes=rng(self.ck_len.text(), 2, 60),
+                 keywords=self.ck_kw.text().strip())
+        save_settings(self.s)
+        self.ck_cnt.setText(f"{c['per_day'][0]}~{c['per_day'][1]}")
+        self.ck_len.setText(f"{c['minutes'][0]}~{c['minutes'][1]}")
+        self.ck_day = ""
+        self.ck_say("설정 저장")
+        self.cookie_tick()
 
     def open_cookie(self):
         self.go(self.cookie_pg)
         self.refresh_phones()
+        self.ck_render_phones()
 
     def ck_say(self, msg):
-        self.ck_log.appendPlainText(time.strftime("%H:%M ") + msg)
+        self.ck_log.appendPlainText(time.strftime("%m-%d %H:%M:%S ") + msg)
+
+    def ck_name(self, serial):
+        return self.ck_cfg()["phones"].get(serial, {}).get("name", serial)
 
     def cookie_run(self, serial, minutes, force):
         if self.ck_worker:
             self.ck_say("이미 돌아가는 중이에요.")
             return
-        if serial is None:
-            ok = [d for d in getattr(self, "phones", []) if d.state == "device" and d.has_ig]
-            if not ok:
-                QMessageBox.information(self, "쿠키작업", "인스타가 깔린 폰이 연결돼 있지 않아요. «폰 연결»을 먼저 해 주세요.")
-                return
-            serial = ok[0].serial
-        topic = self.ck_topic.text().strip()
-        self.ck_say(f"[{serial}] {minutes:.0f}분 시작")
+        if not serial:
+            QMessageBox.information(self, "쿠키작업", "연결된 폰이 없어요. «폰 연결»을 먼저 해 주세요.")
+            return
+        self.ck_cur = serial
+        self.ck_say(f"{self.ck_name(serial)} 시작 ({minutes:.0f}분)")
         self.ck_thread = QThread()
-        self.ck_worker = CookieWorker(serial, topic, minutes, force)
+        self.ck_worker = CookieWorker(serial, self.ck_cfg()["keywords"], minutes, force)
         self.ck_worker.moveToThread(self.ck_thread)
         self.ck_thread.started.connect(self.ck_worker.run)
-        self.ck_worker.log.connect(self.ck_say)
+        self.ck_worker.log.connect(lambda m: self.ck_say(f"{self.ck_name(self.ck_cur)} {m}"))
         self.ck_worker.done.connect(self.cookie_done)
         self.ck_thread.start()
 
     def cookie_done(self, msg):
-        self.ck_say(msg)
+        self.ck_say(f"{self.ck_name(self.ck_cur)} {msg}")
         self.ck_thread.quit()
         self.ck_thread.wait()
         self.ck_worker = None
@@ -583,36 +771,44 @@ class Main(QMainWindow):
     def toggle_auto(self):
         self.s["cookie_auto"] = not self.s.get("cookie_auto")
         save_settings(self.s)
-        self.ck_queue = []
+        self.ck_day = ""
         self.update_auto()
+        self.ck_say("매일 자동 시작" if self.s["cookie_auto"] else "매일 자동 멈춤")
         self.cookie_tick()
 
     def update_auto(self):
         on = self.s.get("cookie_auto")
-        self.ck_auto.setText("매일 자동 끄기" if on else "매일 자동 켜기")
+        self.ck_auto.setText("⏸ 매일 자동 멈추기" if on else "⚡ 지금 바로 시작 (매일 자동)")
         if not on:
             self.ck_plan.setText("매일 자동이 꺼져 있어요.")
 
     def cookie_tick(self):
         if not self.s.get("cookie_auto"):
             return
+        c = self.ck_cfg()
         today = time.strftime("%Y-%m-%d")
         if getattr(self, "ck_day", "") != today:
             self.ck_day = today
             try:
-                serials = [d.serial for d in phone.devices() if d.state == "device" and d.has_ig]
+                live = {d.serial for d in phone.devices() if d.state == "device" and d.has_ig}
             except phone.PhoneError:
-                serials = []
+                live = set()
+            serials = [s for s, p in c["phones"].items() if p.get("on") and s in live]
+            h = lambda t: int(t[:2]) + int(t[3:]) / 60  # noqa: E731
+            fixed = [x.strip() for x in c["fixed"].split(",") if x.strip()] if c["mode"] == "fixed" else None
             now = time.time()
-            self.ck_queue = [x for x in phone.plan_day(serials) if x[0] > now]
-            self.ck_say("오늘 일정: " + (", ".join(time.strftime("%H:%M", time.localtime(t)) + f"({m:.0f}분)"
-                                                for t, _, m in self.ck_queue) or "남은 차례 없음"))
+            lt = time.localtime(now)
+            start = max(h(c["start"]), lt.tm_hour + lt.tm_min / 60 + 0.1)   # 오늘은 지금 이후로만 잡는다
+            self.ck_queue = [x for x in phone.plan_day(serials, tuple(c["per_day"]), start, max(start, h(c["end"])),
+                                                       tuple(c["minutes"]), fixed) if x[0] > now]
+            self.ck_say("오늘 계획: " + (", ".join(f"{self.ck_name(s)} " + time.strftime("%H:%M", time.localtime(t))
+                                                 + f"({m:.0f}분)" for t, s, m in self.ck_queue) or "남은 차례 없음"))
         nxt = self.ck_queue[0] if self.ck_queue else None
-        self.ck_plan.setText("다음 차례: " + time.strftime("%H:%M", time.localtime(nxt[0])) if nxt else "오늘 차례는 끝났어요.")
+        self.ck_plan.setText(f"다음 차례: {self.ck_name(nxt[1])} " + time.strftime("%H:%M", time.localtime(nxt[0]))
+                             if nxt else "오늘 차례는 끝났어요.")
         if nxt and time.time() >= nxt[0] and not self.ck_worker:
             self.ck_queue.pop(0)
             self.cookie_run(nxt[1], nxt[2], False)
-
 
 def main():
     app = QApplication(sys.argv)
