@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGrid
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import ai, kit, phone, pipeline, recommend  # noqa: E402
+from studio import ai, kit, phone, pipeline, recommend, updater  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
 G = "#16A34A"
@@ -47,7 +47,7 @@ QPushButton {{ background: white; border: 2px solid #9CA3AF; border-radius: 16px
 QPushButton:hover {{ border-color: {G}; }}
 QPushButton#big {{ background: {G}; color: white; border: none; font-size: 32px; font-weight: 900; padding: 26px; }}
 QPushButton#big:disabled {{ background: #9CA3AF; }}
-QPushButton#tile {{ text-align: left; padding: 20px; min-height: 120px; min-width: 200px; font-size: 25px; font-weight: 900; }}
+QPushButton#tile {{ text-align: left; padding: 20px; min-height: 120px; min-width: 200px; font-size: 22px; font-weight: 900; }}
 QPushButton#pick {{ text-align: left; padding: 14px 20px; font-size: 21px; font-weight: 700; min-height: 84px; }}
 QPushButton#pick:checked {{ border: 3px solid {G}; background: #F0FDF4; }}
 QLineEdit {{ background: white; border: 2px solid #9CA3AF; border-radius: 14px; padding: 8px 16px; font-size: 22px; min-height: 52px; }}
@@ -159,6 +159,22 @@ class CookieWorker(QObject):
         self.done.emit(msg)
 
 
+class UpdWorker(QObject):
+    done = Signal(int, str, str)       # 새 변경 개수, 새 버전, 오류
+
+    def __init__(self, apply):
+        super().__init__()
+        self.apply = apply
+
+    def run(self):
+        try:
+            n = updater.check()
+            ver = updater.apply() if (self.apply and n) else ""
+            self.done.emit(n, ver, "")
+        except Exception as exc:
+            self.done.emit(0, "", str(exc))
+
+
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -201,6 +217,11 @@ class Main(QMainWindow):
         t.setStyleSheet("font-size:28px;font-weight:900;")
         l.addWidget(t)
         l.addStretch(1)
+        self.upd_btn = QPushButton("⬇ 업데이트")
+        self.upd_btn.setObjectName("soft")
+        self.upd_btn.clicked.connect(self.do_update)
+        l.addWidget(self.upd_btn)
+        QTimer.singleShot(1500, lambda: self.run_update(False))
         for text, fn in (("처음 화면", lambda: self.go(self.home)), ("폰 연결", self.open_phone),
                          ("설정", lambda: self.go(self.settings_pg))):
             b = QPushButton(text)
@@ -218,7 +239,7 @@ class Main(QMainWindow):
     def build_home(self):
         grid = QGridLayout()
         grid.setSpacing(18)
-        tiles = [("1", "새 계정 키우기(쿠키작업)", "cookie"), ("2", "유튜브 영상 다시 만들기", "make"), ("3", "계정 결 잡기", None),
+        tiles = [("1", "쿠키작업", "cookie"), ("2", "유튜브 영상 다시 만들기", "make"), ("3", "계정 결 잡기", None),
                  ("4", "꿀팁 정보 캐러셀", None), ("5", "요즘 화제 이슈", None), ("6", "폰으로 자동 올리기", None),
                  ("7", "소재 폭 넓히기", None), ("8", "매일 자동으로", None)]
         for i, (no, name, key) in enumerate(tiles):
@@ -809,6 +830,54 @@ class Main(QMainWindow):
         if nxt and time.time() >= nxt[0] and not self.ck_worker:
             self.ck_queue.pop(0)
             self.cookie_run(nxt[1], nxt[2], False)
+
+    # ---------- 업데이트 ----------
+    def run_update(self, apply, manual=False):
+        if getattr(self, "upd_thread", None):
+            return
+        self.upd_manual = manual
+        self.upd_btn.setEnabled(False)
+        self.upd_btn.setText("⏳ 받는 중…" if apply else "⏳ 확인 중…")
+        self.upd_thread = QThread()
+        self.upd_worker = UpdWorker(apply)
+        self.upd_worker.moveToThread(self.upd_thread)
+        self.upd_thread.started.connect(self.upd_worker.run)
+        self.upd_worker.done.connect(self.update_done)
+        self.upd_thread.start()
+
+    def do_update(self):
+        if self.ck_worker or getattr(self, "busy", False):
+            QMessageBox.information(self, "업데이트", "지금 돌아가는 작업이 끝난 뒤에 눌러 주세요.")
+            return
+        self.run_update(bool(getattr(self, "upd_new", 0)), manual=True)
+
+    def update_done(self, n, ver, err):
+        self.upd_thread.quit()
+        self.upd_thread.wait()
+        self.upd_thread = None
+        self.upd_btn.setEnabled(True)
+        ver_now = updater.version()
+        if err:
+            self.upd_btn.setText("⬇ 업데이트")
+            self.upd_btn.setToolTip("업데이트 확인 실패: " + err)
+            if self.upd_manual:
+                QMessageBox.warning(self, "업데이트", "업데이트를 확인하지 못했어요.\n" + err)
+            return
+        if ver:
+            QMessageBox.information(self, "업데이트", f"새 버전({ver})을 받았어요. 프로그램을 다시 켤게요.")
+            updater.restart()
+            QApplication.quit()
+            return
+        self.upd_new = n
+        if n:
+            self.upd_btn.setText(f"🔔 새 버전 받기 ({n})")
+            self.upd_btn.setStyleSheet("QPushButton{background:#F59E0B;color:white;border:none;}")
+        else:
+            self.upd_btn.setText("✅ 최신 버전")
+            self.upd_btn.setStyleSheet("")
+            if self.upd_manual:
+                QMessageBox.information(self, "업데이트", f"이미 최신 버전이에요.\n({ver_now})")
+        self.upd_btn.setToolTip(f"지금 버전: {ver_now}")
 
 def main():
     app = QApplication(sys.argv)
