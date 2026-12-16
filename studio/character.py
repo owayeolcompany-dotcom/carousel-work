@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -79,20 +80,22 @@ def _svg_from(answer: str) -> str:
     return m.group(0)
 
 
-def draw_one(text: str, scene: str, style: str, out: Path, tries: int = 2) -> Path:
+def draw_one(text: str, scene: str, style: str, out: Path, tries: int = 3, model: str = "") -> Path:
     last = None
-    for _ in range(tries):
+    for k in range(tries):
         try:
             svg = _svg_from(ai.ask_text(PROMPT.format(text=text, scene=scene, style=STYLES[style], cast=CAST, w=W, h=H),
-                                        timeout=900))
+                                        timeout=900, model=model))
             out.with_suffix(".svg").write_text(svg, "utf-8")
             return svg_to_png(svg, out)
         except (CharError, ai.AIError) as exc:
             last = exc
+            if k + 1 < tries:
+                time.sleep(2 * (k + 1))
     raise CharError(f"{out.name}: {last}")
 
 
-def draw_all(jobs: list[tuple[str, str]], style: str, folder: Path, say=lambda m: None, workers: int = 4) -> list[Path]:
+def draw_all(jobs: list[tuple[str, str]], style: str, folder: Path, say=lambda m: None, workers: int = 11, model: str = "") -> list[Path]:
     """jobs = [(글, 장면)…] → 같은 순서의 PNG 목록. 이미 그린 장은 다시 그리지 않는다."""
     folder.mkdir(parents=True, exist_ok=True)
     _qt()  # QGuiApplication 은 주 스레드에서 먼저 만든다
@@ -101,7 +104,7 @@ def draw_all(jobs: list[tuple[str, str]], style: str, folder: Path, say=lambda m
     done = [len(outs) - len(todo)]
 
     def one(i: int) -> Path:
-        p = draw_one(jobs[i][0], jobs[i][1], style, outs[i])
+        p = draw_one(jobs[i][0], jobs[i][1], style, outs[i], model=model)
         done[0] += 1
         say(f"{style} 그림 {done[0]}/{len(outs)}장 완성")
         return p
@@ -109,3 +112,4 @@ def draw_all(jobs: list[tuple[str, str]], style: str, folder: Path, say=lambda m
     with ThreadPoolExecutor(max_workers=workers) as ex:
         list(ex.map(one, todo))
     return outs
+

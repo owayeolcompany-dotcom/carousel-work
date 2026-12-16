@@ -60,7 +60,12 @@ def _run(full: str, images: list[str] | None, timeout: int, model: str) -> str:
         except subprocess.TimeoutExpired as exc:
             raise AIError("AI 응답이 너무 오래 걸려요.") from exc
     if p.returncode != 0:
-        raise AIError("AI 호출 실패: " + (p.stderr or p.stdout)[:300])
+        try:
+            err = json.loads(p.stdout)
+            msg = err.get("result") or err.get("api_error") or p.stderr or p.stdout
+        except json.JSONDecodeError:
+            msg = p.stderr or p.stdout
+        raise AIError("AI 호출 실패: " + str(msg)[:300])
     try:
         outer = json.loads(p.stdout)
     except json.JSONDecodeError as exc:
