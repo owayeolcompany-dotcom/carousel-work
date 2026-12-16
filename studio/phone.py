@@ -250,11 +250,12 @@ def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: flo
             for hm in fixed:
                 h, mm = (int(x) for x in hm.split(":"))
                 m = rnd.uniform(*minutes)
-                for _try in range(50):
-                    t = day0 + h * 3600 + mm * 60 + rnd.uniform(-600, 600)
+                t = day0 + h * 3600 + mm * 60 + rnd.uniform(-600, 600)
+                for _try in range(50):          # 다른 폰과 겹치면 뒤로 밀어 엇갈리게
                     if free(t, m):
                         slots.append((t, s, m))
                         break
+                    t += rnd.uniform(5, 12) * 60
             continue
         for _ in range(rnd.randint(*per_day)):
             m = rnd.uniform(*minutes)
