@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, Q
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import pipeline, recommend  # noqa: E402
+from studio import ai, kit, pipeline, recommend  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
 G = "#16A34A"
@@ -400,9 +400,42 @@ class Main(QMainWindow):
             self.recs = []
             QMessageBox.information(self, "저장", "저장했어요.")
         save.clicked.connect(do)
-        return page(label("설정", "h1"), card(label("내 계정 이름 (캐러셀 왼쪽 위 이름표에 들어가요)", "h2"), self.set_acc,
-                                              label("내 계정 주제 (추천 소재를 찾을 때 써요)", "h2"), self.set_topic), save)
 
+        self.ai_state = label("확인 중…", "sub")
+        self.kit_state = label("확인 중…", "sub")
+        login = QPushButton("클로드 로그인하기")
+        login.clicked.connect(self.claude_login)
+        check = QPushButton("다시 확인하기")
+        check.clicked.connect(self.check_links)
+        row = QHBoxLayout()
+        row.addWidget(login)
+        row.addWidget(check)
+        row_w = QWidget()
+        row_w.setLayout(row)
+        links = card(label("연결 상태", "h2"),
+                     label("클로드 (글쓰기·검사를 맡아요)", "sub"), self.ai_state,
+                     label("볼케이노킷 (유튜브 찾기·자막을 맡아요)", "sub"), self.kit_state, row_w)
+        QTimer.singleShot(300, self.check_links)
+        return page(label("설정", "h1"), links,
+                    card(label("내 계정 이름 (캐러셀 왼쪽 위 이름표에 들어가요)", "h2"), self.set_acc,
+                         label("내 계정 주제 (추천 소재를 찾을 때 써요)", "h2"), self.set_topic), save)
+
+    def check_links(self):
+        for lab in (self.ai_state, self.kit_state):
+            lab.setText("확인 중…")
+            lab.setStyleSheet("")
+        QApplication.processEvents()
+        for lab, (ok, msg) in ((self.ai_state, ai.status()), (self.kit_state, kit.ready())):
+            lab.setText(("✅ " if ok else "❌ ") + msg)
+            lab.setStyleSheet(f"color:{G if ok else '#DC2626'};font-weight:700;")
+
+    def claude_login(self):
+        try:
+            ai.open_login()
+        except ai.AIError as exc:
+            QMessageBox.warning(self, "클로드", str(exc) + "\nhttps://claude.com/claude-code 에서 설치해 주세요.")
+            return
+        QMessageBox.information(self, "클로드 로그인", "새로 열린 창에서 로그인을 마친 뒤 «다시 확인하기»를 누르세요.")
 
 def main():
     app = QApplication(sys.argv)

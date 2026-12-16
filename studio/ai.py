@@ -78,3 +78,32 @@ def ask_json(prompt: str, images: list[str] | None = None, timeout: int = 600, m
 def ask_text(prompt: str, timeout: int = 600, model: str = "") -> str:
     """JSON 이 아닌 긴 글(예: SVG 그림 코드)을 그대로 돌려받는다."""
     return _run(prompt, None, timeout, model)
+
+
+def status() -> tuple[bool, str]:
+    """클로드 코드 설치·로그인 상태."""
+    try:
+        exe = _exe()
+    except AIError as exc:
+        return False, str(exc)
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        p = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
+                           timeout=30, creationflags=flags)
+        info = json.loads(p.stdout)
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
+        return False, "클로드 상태를 읽지 못했어요. 클로드 코드를 최신으로 업데이트해 주세요."
+    if not info.get("loggedIn"):
+        return False, "클로드 코드가 설치돼 있지만 로그인이 안 돼 있어요."
+    who = info.get("email") or info.get("authMethod") or ""
+    return True, f"클로드 연결됨 ({who})" if who else "클로드 연결됨"
+
+
+def open_login() -> None:
+    """로그인 창(터미널)을 띄워 사용자가 직접 로그인하게 한다."""
+    exe = _exe()
+    if os.name == "nt":
+        subprocess.Popen(["cmd", "/c", "start", "클로드 로그인", "cmd", "/k", exe, "auth", "login"])
+    else:
+        script = f'tell application "Terminal" to do script "\\"{exe}\\" auth login"'
+        subprocess.Popen(["osascript", "-e", script, "-e", 'tell application "Terminal" to activate'])
