@@ -11,11 +11,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-                               QDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
+                               QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import ai, instagram, kit, phone, pipeline, recommend, updater  # noqa: E402
+from studio import ai, grid9, instagram, kit, phone, pipeline, recommend, updater  # noqa: E402
 from studio.tips_page import TipsPage  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
@@ -157,6 +157,22 @@ class UploadWorker(QObject):
             self.done.emit("", str(exc))
 
 
+class FnWorker(QObject):
+    """오래 걸리는 일 하나를 뒤에서 돌린다. fn(say) 의 결과를 돌려준다."""
+    log = Signal(str)
+    done = Signal(object, str)          # 결과, 오류
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def run(self):
+        try:
+            self.done.emit(self.fn(self.log.emit), "")
+        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
+            self.done.emit(None, str(exc))
+
+
 class RecWorker(QObject):
     done = Signal(str, list, str)       # 탭 열쇠, 결과, 오류
 
@@ -236,8 +252,9 @@ class Main(QMainWindow):
         self.phone_pg = self.build_phone()
         self.cookie_pg = self.build_cookie()
         self.tips_pg = TipsPage(lambda: self.s, self.save_tips_settings, self.start_from_tips)
+        self.grid9_pg = self.build_grid9()
         for w in (self.home, self.make, self.run_pg, self.result, self.settings_pg, self.phone_pg, self.cookie_pg,
-                  self.tips_pg):
+                  self.tips_pg, self.grid9_pg):
             self.stack.addWidget(w)
         root = QWidget()
         v = QVBoxLayout(root)
@@ -292,7 +309,8 @@ class Main(QMainWindow):
                  ("5", "요즘 화제 이슈", self.open_issue),
                  ("6", "인스타 자동 올리기", lambda: self.go(self.settings_pg)),
                  ("7", "소재 폭 넓히기", self.open_widen),
-                 ("8", "매일 자동으로", self.open_cookie)]
+                 ("8", "매일 자동으로", self.open_cookie),
+                 ("9", "9칸 카드뉴스", lambda: self.go(self.grid9_pg))]
         for i, (no, name, fn) in enumerate(tiles):
             b = QPushButton(f"{no}.  {name}\n▶ 지금 사용 가능")
             b.setObjectName("tile")
@@ -414,6 +432,125 @@ class Main(QMainWindow):
         self.build_rec_tabs()
         self.pick_tab(self.rec_key if self.rec_key in self.rec_tab_btns else "yt", fetch=False)
         self.rec_msg.setText(f"추천 소재 {len(tabs)}개를 저장했어요. 탭을 누르면 그 소재로 찾아 드려요.")
+
+    # ---------- 9번: 9칸 카드뉴스 (한 장) ----------
+    def build_grid9(self):
+        self.g9_ref = QLabel()
+        self.g9_ref.setAlignment(Qt.AlignCenter)
+        self.g9_ref_txt = label("", "sub")
+        pick = QPushButton("🖼 레퍼런스 그림 고르기")
+        pick.clicked.connect(self.g9_pick_ref)
+        clear = QPushButton("레퍼런스 빼기")
+        clear.setObjectName("soft")
+        clear.clicked.connect(lambda: self.g9_set_ref(""))
+        row = QHBoxLayout()
+        row.addWidget(pick, 2)
+        row.addWidget(clear, 1)
+        self.g9_topic = QLineEdit()
+        self.g9_topic.setPlaceholderText("예) 나이 들수록 진짜 귀해지는 사람들")
+        self.g9_sug_btn = QPushButton("💡 주제 추천 받기")
+        self.g9_sug_btn.clicked.connect(self.g9_suggest)
+        self.g9_sug_box = QGridLayout()
+        self.g9_sug_box.setSpacing(8)
+        sug_w = QWidget()
+        sug_w.setObjectName("plain")
+        sug_w.setLayout(self.g9_sug_box)
+        self.g9_go = QPushButton("▶  9칸 카드뉴스 만들기")
+        self.g9_go.setObjectName("big")
+        self.g9_go.clicked.connect(self.g9_make)
+        self.g9_msg = label("", "sub")
+        self.g9_out = QLabel()
+        self.g9_out.setAlignment(Qt.AlignCenter)
+        self.g9_open = QPushButton("폴더 열기")
+        self.g9_open.clicked.connect(lambda: open_folder(self.g9_folder))
+        self.g9_open.hide()
+        self.g9_set_ref(self.s.get("grid9_ref", ""))
+        return page(label("9칸 카드뉴스", "h1"),
+                    label("한 장 안에 3×3 칸 9개 — 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 구글 플로우가 그려요.", "sub"),
+                    card(label("① 레퍼런스 그림 (선택)", "h2"),
+                         label("따라 하고 싶은 카드뉴스 그림을 고르면 그 그림체·색을 맞춰 만들어요. 안 고르면 기본 웹툰 그림체예요.", "sub"),
+                         row, self.g9_ref_txt, self.g9_ref),
+                    card(label("② 주제", "h2"), label("직접 쓰거나, 추천을 받아 하나를 누르세요.", "sub"),
+                         self.g9_topic, self.g9_sug_btn, sug_w),
+                    self.g9_go, self.g9_msg, self.g9_out, self.g9_open)
+
+    def g9_set_ref(self, path):
+        self.s["grid9_ref"] = path
+        save_settings(self.s)
+        if path and Path(path).is_file():
+            self.g9_ref.setPixmap(QPixmap(path).scaledToHeight(240, Qt.SmoothTransformation))
+            self.g9_ref_txt.setText("고른 그림: " + Path(path).name)
+        else:
+            self.g9_ref.clear()
+            self.g9_ref_txt.setText("고른 레퍼런스 없음 (기본 그림체)")
+
+    def g9_pick_ref(self):
+        f, _ = QFileDialog.getOpenFileName(self, "레퍼런스 그림 고르기", str(Path.home() / "Desktop"),
+                                           "그림 (*.png *.jpg *.jpeg *.webp)")
+        if f:
+            self.g9_set_ref(f)
+
+    def g9_run(self, fn, done):
+        if getattr(self, "g9_thread", None):
+            return
+        self.g9_thread = QThread()
+        self.g9_worker = FnWorker(fn)
+        self.g9_worker.moveToThread(self.g9_thread)
+        self.g9_thread.started.connect(self.g9_worker.run)
+        self.g9_worker.log.connect(self.g9_msg.setText)
+
+        def fin(res, err):
+            self.g9_thread.quit()
+            self.g9_thread.wait()
+            self.g9_thread = None
+            done(res, err)
+        self.g9_worker.done.connect(fin)
+        self.g9_thread.start()
+
+    def g9_suggest(self):
+        self.g9_sug_btn.setEnabled(False)
+        self.g9_msg.setText("주제 추천을 받는 중… (20~40초)")
+        topic = self.s.get("topic", "")
+
+        def done(rows, err):
+            self.g9_sug_btn.setEnabled(True)
+            while self.g9_sug_box.count():
+                w = self.g9_sug_box.takeAt(0).widget()
+                if w:
+                    w.deleteLater()
+            if err or not rows:
+                self.g9_msg.setText("추천을 못 받았어요: " + (err or "결과 없음"))
+                return
+            self.g9_msg.setText("마음에 드는 주제를 누르면 위 칸에 들어가요. 고친 뒤 만들어도 돼요.")
+            for i, t in enumerate(rows):
+                b = QPushButton(t)
+                b.setObjectName("seg")
+                b.clicked.connect(lambda _=False, t=t: self.g9_topic.setText(t))
+                self.g9_sug_box.addWidget(b, i // 2, i % 2)
+        self.g9_run(lambda say: grid9.suggest_topics(topic), done)
+
+    def g9_make(self):
+        topic = self.g9_topic.text().strip()
+        if not topic:
+            QMessageBox.information(self, "주제", "주제를 쓰거나 «주제 추천 받기»에서 하나를 골라 주세요.")
+            return
+        ref = self.s.get("grid9_ref") or ""
+        ref_p = Path(ref) if ref else None
+        acc, acc_topic = self.s.get("account", ""), self.s.get("topic", "")
+        self.g9_go.setEnabled(False)
+        self.g9_open.hide()
+        self.g9_out.clear()
+
+        def done(out, err):
+            self.g9_go.setEnabled(True)
+            if err:
+                self.g9_msg.setText("❌ 못 만들었어요: " + err)
+                return
+            self.g9_folder = Path(out).parent
+            self.g9_msg.setText("✅ 다 만들었어요!  " + str(out))
+            self.g9_out.setPixmap(QPixmap(str(out)).scaledToWidth(560, Qt.SmoothTransformation))
+            self.g9_open.show()
+        self.g9_run(lambda say: grid9.make(topic, acc, acc_topic, ref_p, say), done)
 
     # ---------- 3~8번 메뉴 바로가기 ----------
     def open_tips(self):
