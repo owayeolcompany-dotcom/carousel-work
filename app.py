@@ -723,13 +723,14 @@ class Main(QMainWindow):
         self.qr_img.setAlignment(Qt.AlignCenter)
         self.qr_img.setStyleSheet("background:white;")
         self.qr_msg = label("", "sub")
-        qr_btn = QPushButton("📷 QR 만들기")
+        qr_btn = QPushButton("🔄 QR 새로 만들기 (그림이 안 보이거나 3분이 지났을 때)")
         qr_btn.setObjectName("soft")
         qr_btn.clicked.connect(self.make_qr)
         wguide = label("케이블 없이 와이파이로 연결해요 (안드로이드 11 이상).\n"
                        "1. 폰과 이 컴퓨터를 같은 와이파이에 연결하세요.\n"
                        "2. «설정 → 개발자 옵션 → 무선 디버깅»을 켜고, 그 글자를 눌러 안으로 들어가세요.\n"
-                       "3. «QR 코드로 기기 페어링»을 누르고, 아래 «QR 만들기»로 나온 그림을 폰으로 찍으세요.\n"
+                       "3. «QR 코드로 기기 페어링»을 누르면 폰 카메라가 켜져요. 그 카메라로 아래에 있는 QR 그림을 찍으세요.\n"
+                       "   (QR 그림은 이 프로그램이 이미 만들어 두었어요. 따로 만들 필요 없어요.)\n"
                        "4. 잠시 뒤 «연결됐어요»가 뜨면 끝이에요.", "sub")
         iphone = label("아이폰은 이 프로그램과 연결할 수 없어요.\n\n"
                        "• 아이폰에는 «개발자 옵션»·«USB 디버깅»·«무선 디버깅» 설정이 아예 없어요. 그래서 찾아도 안 보이는 게 정상이에요.\n"
@@ -738,8 +739,8 @@ class Main(QMainWindow):
                        "그래서 쿠키작업을 하시려면 중고 안드로이드 폰 한 대를 쿠키작업 전용으로 쓰는 방법을 권해요. "
                        "인스타 계정은 아이폰과 안드로이드에 같이 로그인해 둘 수 있어요.\n"
                        "카드 만들기(홈 2번)는 폰 없이 이 컴퓨터에서 되니까 아이폰이어도 그대로 쓸 수 있어요.", "sub")
-        dev_opt = label("먼저 한 번만: 폰 «설정 → 휴대전화 정보 → 소프트웨어 정보»에서 «빌드번호»를 7번 누르세요. "
-                        "«개발자 모드를 켰습니다»가 뜨면 «설정» 맨 아래에 «개발자 옵션»이 생겨요.", "sub")
+        dev_opt = label("먼저 한 번만: 폰 «설정 → 휴대전화 정보 → 소프트웨어 정보»에서 «빌드번호» 글자를 손가락으로 톡톡톡… 7번 연달아 누르세요 (숫자 7을 누르는 게 아니에요). "
+                        "잠금 비밀번호를 물으면 넣어 주세요. «개발자 모드를 켰습니다»가 뜨면 «설정» 맨 아래에 «개발자 옵션»이 생겨요.", "sub")
         self.os_android = QWidget()
         self.os_android.setObjectName("plain")
         av = QVBoxLayout(self.os_android)
@@ -771,6 +772,17 @@ class Main(QMainWindow):
             b.setChecked(k == key)
         self.os_android.setVisible(key == "android")
         self.os_iphone.setVisible(key == "iphone")
+        if key == "android" and self.stack.currentWidget() is getattr(self, "phone_pg", None):
+            self.auto_qr()
+
+    def auto_qr(self):
+        """폰 연결 화면을 열면 QR 을 미리 만들어 둔다 (사용자는 찍기만 하면 됨)."""
+        if getattr(self, "pair_worker", None):
+            return
+        if not phone.adb_path():
+            self.qr_msg.setText("아래 «연결 도구 설치»를 먼저 누르면 여기에 QR 그림이 바로 나와요.")
+            return
+        self.make_qr()
 
     def make_qr(self):
         if not phone.adb_path():
@@ -799,7 +811,7 @@ class Main(QMainWindow):
         self.pair_worker = None
         self.qr_img.clear()
         if err:
-            self.qr_msg.setText("❌ " + err)
+            self.qr_msg.setText("❌ " + err + "\n«QR 새로 만들기»를 누르면 새 그림이 나와요.")
             return
         self.qr_msg.setText(f"✅ 연결됐어요 ({addr}). 다음부터는 폰의 무선 디버깅만 켜 두면 «다시 찾기»로 이어져요.")
         self.refresh_phones()
@@ -807,6 +819,8 @@ class Main(QMainWindow):
     def open_phone(self):
         self.go(self.phone_pg)
         self.refresh_phones()
+        if self.os_android.isVisible() and not self.phones:
+            self.auto_qr()
 
     def refresh_phones(self):
         exe = phone.adb_path()
@@ -832,6 +846,8 @@ class Main(QMainWindow):
         except phone.PhoneError as exc:
             QMessageBox.warning(self, "연결 도구", str(exc))
         self.refresh_phones()
+        if phone.adb_path() and not self.phones and self.stack.currentWidget() is self.phone_pg:
+            QTimer.singleShot(0, self.auto_qr)
 
     # ---------- 쿠키작업 (전자책 33쪽 화면 구성) ----------
     def ck_cfg(self) -> dict:
