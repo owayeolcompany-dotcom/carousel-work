@@ -11,11 +11,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
+                               QDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from studio import ai, kit, phone, pipeline, recommend, updater  # noqa: E402
+from studio.tips_page import TipsPage  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
 G = "#16A34A"
@@ -63,6 +64,20 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["open", str(path)])
     else:
         subprocess.Popen(["xdg-open", str(path)])
+
+
+def parse_rec_tabs(text: str) -> list:
+    """«이름: 말1, 말2» 줄들을 [(이름, [말…])]로. 검색어가 없으면 이름을 검색어로 쓴다."""
+    out, seen = [], set()
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        name = name.strip()
+        if not name or name in seen:
+            continue
+        words = [w.strip() for w in rest.replace("，", ",").split(",") if w.strip()] or [name]
+        seen.add(name)
+        out.append([name, words])
+    return out
 
 
 def load_settings() -> dict:
@@ -205,7 +220,9 @@ class Main(QMainWindow):
         self.settings_pg = self.build_settings()
         self.phone_pg = self.build_phone()
         self.cookie_pg = self.build_cookie()
-        for w in (self.home, self.make, self.run_pg, self.result, self.settings_pg, self.phone_pg, self.cookie_pg):
+        self.tips_pg = TipsPage(lambda: self.s, self.save_tips_settings, self.start_from_tips)
+        for w in (self.home, self.make, self.run_pg, self.result, self.settings_pg, self.phone_pg, self.cookie_pg,
+                  self.tips_pg):
             self.stack.addWidget(w)
         root = QWidget()
         v = QVBoxLayout(root)
@@ -253,18 +270,19 @@ class Main(QMainWindow):
     def build_home(self):
         grid = QGridLayout()
         grid.setSpacing(18)
-        tiles = [("1", "쿠키작업", "cookie"), ("2", "유튜브 영상 다시 만들기", "make"), ("3", "계정 결 잡기", None),
-                 ("4", "꿀팁 정보 캐러셀", None), ("5", "요즘 화제 이슈", None), ("6", "폰으로 자동 올리기", None),
-                 ("7", "소재 폭 넓히기", None), ("8", "매일 자동으로", None)]
-        for i, (no, name, key) in enumerate(tiles):
-            b = QPushButton(f"{no}.  {name}\n" + ("▶ 지금 사용 가능" if key else "준비 중"))
+        tiles = [("1", "쿠키작업", self.open_cookie),
+                 ("2", "캐러셀 만들기", lambda: self.go(self.make)),
+                 ("3", "계정 결 잡기", lambda: self.go(self.settings_pg)),
+                 ("4", "꿀팁 정보 캐러셀", self.open_tips),
+                 ("5", "요즘 화제 이슈", self.open_issue),
+                 ("6", "폰으로 자동 올리기", self.open_phone),
+                 ("7", "소재 폭 넓히기", self.open_widen),
+                 ("8", "매일 자동으로", self.open_cookie)]
+        for i, (no, name, fn) in enumerate(tiles):
+            b = QPushButton(f"{no}.  {name}\n▶ 지금 사용 가능")
             b.setObjectName("tile")
-            if key:
-                b.setStyleSheet(f"QPushButton{{border:3px solid {G};background:#F0FDF4;}}")
-                b.clicked.connect(self.open_cookie if key == "cookie" else (lambda: self.go(self.make)))
-            else:
-                b.setEnabled(False)
-                b.setStyleSheet("QPushButton{color:#6B7280;}")
+            b.setStyleSheet(f"QPushButton{{border:3px solid {G};background:#F0FDF4;}}")
+            b.clicked.connect(lambda _=False, f=fn: f())
             grid.addWidget(b, i // 4, i % 4)
         return page(label("무엇을 할까요?", "h1"), label("하고 싶은 일을 크게 한 번 누르세요.", "sub"), grid)
 
@@ -277,24 +295,20 @@ class Main(QMainWindow):
         self.rec_key = "yt"
         self.rec_title = label("오늘의 추천 소재", "h2")
         self.rec_msg = label("탭을 고르면 그 분야에서 요즘 잘 터진 소재를 찾아 드려요.", "sub")
-        tabs = QGridLayout()
-        tabs.setSpacing(8)
+        self.rec_tabs_grid = QGridLayout()
+        self.rec_tabs_grid.setSpacing(8)
         self.rec_tab_btns = {}
-        items = [("yt", "📺 유튜브 인기 뉴스"), ("ig:내주제", "🔥 인스타 · 내 주제")] + \
-                [(f"ig:{n}", f"🔥 {n}") for n, _ in recommend.INSTA_TABS]
-        for i, (key, text) in enumerate(items):
-            b = QPushButton(text)
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, k=key: self.pick_tab(k))
-            self.rec_tab_btns[key] = b
-            tabs.addWidget(b, i // 4, i % 4)
+        self.build_rec_tabs()
         tabs_w = QWidget()
         tabs_w.setObjectName("plain")
-        tabs_w.setLayout(tabs)
+        tabs_w.setLayout(self.rec_tabs_grid)
         top = QHBoxLayout()
         top.addWidget(self.rec_title)
         top.addStretch(1)
+        edit_btn = QPushButton("✏ 소재 고치기·추가")
+        edit_btn.setObjectName("soft")
+        edit_btn.clicked.connect(self.edit_rec_tabs)
+        top.addWidget(edit_btn)
         self.rec_btn = QPushButton("↻ 추천 받기")
         self.rec_btn.clicked.connect(self.load_recs)
         top.addWidget(self.rec_btn)
@@ -308,7 +322,7 @@ class Main(QMainWindow):
         self.start.setObjectName("big")
         self.start.clicked.connect(self.begin)
         self.pick_tab("yt", fetch=False)
-        return page(label("유튜브 영상 다시 만들기", "h1"),
+        return page(label("캐러셀 만들기", "h1"),
                     label("조회수 높은 뉴스 영상의 내용으로 새 캐러셀(썸네일 1장 + 본문 8장 이상)을 만들어요.", "sub"),
                     rec_card, link_card, self.start,
                     label("버튼을 누르면 끝날 때까지 기다리기만 하면 됩니다 (보통 15~30분).", "sub"))
@@ -320,8 +334,95 @@ class Main(QMainWindow):
         if key.startswith("yt:"):
             return lambda q=key[3:]: recommend.recommend(q, by_views=False)
         name = key[3:]
-        words = dict(recommend.INSTA_TABS).get(name) or [w.strip() for w in topic.split(",") if w.strip()] or [topic]
+        words = dict(self.rec_tabs()).get(name) or [w.strip() for w in topic.split(",") if w.strip()] or [topic]
         return lambda: recommend.insta_hot(words)
+
+    def rec_tabs(self) -> list:
+        """추천 소재 탭 목록 [(이름, [검색어…])]. 사용자가 고친 게 있으면 그것을 쓴다."""
+        saved = self.s.get("rec_tabs")
+        if saved:
+            return [(n, list(w)) for n, w in saved]
+        return [(n, list(w)) for n, w in recommend.INSTA_TABS]
+
+    def build_rec_tabs(self):
+        for b in self.rec_tab_btns.values():
+            self.rec_tabs_grid.removeWidget(b)
+            b.setParent(None)
+            b.deleteLater()
+        self.rec_tab_btns = {}
+        items = [("yt", "📺 유튜브 인기 뉴스"), ("ig:내주제", "🔥 인스타 · 내 주제")] + \
+                [(f"ig:{n}", f"🔥 {n}") for n, _ in self.rec_tabs()]
+        for i, (key, text) in enumerate(items):
+            b = QPushButton(text)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.pick_tab(k))
+            self.rec_tab_btns[key] = b
+            self.rec_tabs_grid.addWidget(b, i // 4, i % 4)
+
+    def edit_rec_tabs(self):
+        """추천 소재를 직접 고치거나 새로 넣는 창. 한 줄에 «이름: 검색어1, 검색어2»."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("오늘의 추천 소재 고치기")
+        dlg.resize(720, 560)
+        v = QVBoxLayout(dlg)
+        v.addWidget(label("한 줄에 소재 하나씩 적어 주세요.", "h2"))
+        v.addWidget(label("모양:  소재 이름: 찾을 말1, 찾을 말2\n예)  다이어트: 다이어트꿀팁, 살빼기\n"
+                          "줄을 지우면 그 소재가 빠지고, 새 줄을 쓰면 새 소재가 생겨요.", "sub"))
+        ed = QPlainTextEdit("\n".join(f"{n}: {', '.join(w)}" for n, w in self.rec_tabs()))
+        ed.setStyleSheet("font-size:18px;")
+        v.addWidget(ed, 1)
+        row = QHBoxLayout()
+        reset = QPushButton("처음 소재로 되돌리기")
+        reset.setObjectName("soft")
+        reset.clicked.connect(lambda: ed.setPlainText(
+            "\n".join(f"{n}: {', '.join(w)}" for n, w in recommend.INSTA_TABS)))
+        cancel = QPushButton("닫기")
+        cancel.clicked.connect(dlg.reject)
+        ok = QPushButton("저장")
+        ok.setObjectName("big")
+        ok.clicked.connect(dlg.accept)
+        row.addWidget(reset)
+        row.addStretch(1)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        v.addLayout(row)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        tabs = parse_rec_tabs(ed.toPlainText())
+        if not tabs:
+            QMessageBox.information(self, "소재", "소재가 하나도 없어요. 한 줄 이상 적어 주세요.")
+            return
+        self.s["rec_tabs"] = tabs
+        save_settings(self.s)
+        self.rec_cache = {k: v for k, v in self.rec_cache.items() if not k.startswith("ig:")}
+        self.build_rec_tabs()
+        self.pick_tab(self.rec_key if self.rec_key in self.rec_tab_btns else "yt", fetch=False)
+        self.rec_msg.setText(f"추천 소재 {len(tabs)}개를 저장했어요. 탭을 누르면 그 소재로 찾아 드려요.")
+
+    # ---------- 3~8번 메뉴 바로가기 ----------
+    def open_tips(self):
+        self.tips_pg.refresh_from_settings()
+        self.go(self.tips_pg)
+
+    def save_tips_settings(self, s):
+        self.s = s
+        save_settings(s)
+
+    def start_from_tips(self, url, account, topic):
+        self.link.setText(url)
+        self.account.setText(account)
+        self.begin()
+
+    def open_issue(self):
+        self.go(self.make)
+        names = [n for n, _ in self.rec_tabs()]
+        key = next((f"ig:{n}" for n in names if "이슈" in n), "yt")
+        self.pick_tab(key)
+
+    def open_widen(self):
+        self.go(self.make)
+        self.edit_rec_tabs()
 
     def pick_tab(self, key, fetch=True):
         for k, b in self.rec_tab_btns.items():
