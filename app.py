@@ -850,7 +850,8 @@ class Main(QMainWindow):
             b.setChecked(k == key)
         self.os_android.setVisible(key == "android")
         self.os_iphone.setVisible(key == "iphone")
-        if key == "android" and self.stack.currentWidget() is getattr(self, "phone_pg", None):
+        if key == "android" and getattr(self, "phone_pg", None) is not None \
+                and self.stack.currentWidget() is self.phone_pg:
             self.auto_qr()
 
     def auto_qr(self):
@@ -872,7 +873,11 @@ class Main(QMainWindow):
             self.pair_thread.quit()
             self.pair_thread.wait()
         text, name, pw = phone.qr_payload()
-        png = phone.qr_png(text, pipeline.DATA / "pair_qr.png")
+        try:
+            png = phone.qr_png(text, pipeline.DATA / "pair_qr.png")
+        except ImportError:
+            self.qr_msg.setText("QR 그리는 부품(qrcode)이 없어요. «업데이트» 버튼을 눌러 부품을 받아 주세요.")
+            return
         self.qr_img.setPixmap(QPixmap(str(png)).scaledToWidth(320, Qt.SmoothTransformation))
         self.qr_msg.setText("폰의 «QR 코드로 기기 페어링» 화면으로 이 그림을 찍어 주세요. (3분 안에)")
         self.pair_thread = QThread()
