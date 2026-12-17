@@ -70,13 +70,13 @@ class TestTipsModule(unittest.TestCase):
     def test_code_check_tip_valid_and_bounds(self):
         self.assertEqual(tips.code_check_tip(VALID_TIP_SCRIPT), [])
 
-        too_short = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"][:5])
+        too_short = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"][:3])
         errs_short = tips.code_check_tip(too_short)
-        self.assertTrue(any("6~8장" in e for e in errs_short))
+        self.assertTrue(any("4~9장" in e for e in errs_short))
 
-        too_long = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"] + VALID_TIP_SCRIPT["slides"][:3])
+        too_long = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"] + VALID_TIP_SCRIPT["slides"][:4])
         errs_long = tips.code_check_tip(too_long)
-        self.assertTrue(any("6~8장" in e for e in errs_long))
+        self.assertTrue(any("4~9장" in e for e in errs_long))
 
     def test_find_expert_channels_without_link_and_exclude(self):
         fake_rows = [
@@ -107,7 +107,7 @@ class TestTipsModule(unittest.TestCase):
             self.assertEqual([r["url"].rsplit("/", 1)[-1] for r in res], ["new33333333", "new22222222", "other444444"])
 
     def test_write_tip_script_retries_and_passes(self):
-        bad_script = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"][:4])
+        bad_script = dict(VALID_TIP_SCRIPT, slides=VALID_TIP_SCRIPT["slides"][:3])
         responses = [
             bad_script,
             VALID_TIP_SCRIPT,

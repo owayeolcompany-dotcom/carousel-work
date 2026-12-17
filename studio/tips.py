@@ -1,4 +1,4 @@
-"""04 정보성(꿀팁) 캐러셀: 전문가 채널 발굴 · 조회수 높은 영상 선별 · 7~9장 황금 공식 대본 · 전체 제작."""
+"""04 정보성(꿀팁) 캐러셀: 전문가 채널 발굴 · 조회수 높은 영상 선별 · 5~10장 공식 대본 · 전체 제작."""
 from __future__ import annotations
 
 import datetime as dt
@@ -16,7 +16,7 @@ except ImportError:  # scratch/carousel_tips_04 단독 실행 호환
     from studio import ai, frames, kit, pipeline, render, rules, source  # type: ignore
 
 WRITE_TIP = """너는 인스타그램 저장·공유 폭발 캐러셀 전문 시니어 에디터 AI다.
-아래 [계정 주제]의 결이 흐트러지지 않게, [원본 재료]를 바탕으로 **벤치마킹 7~9장 황금 공식**(썸네일 1장 + 본문 6~8장)에 맞는 정보성(꿀팁) 캐러셀 대본을 JSON으로만 작성하라.
+아래 [계정 주제]의 결이 흐트러지지 않게, [원본 재료]를 바탕으로 **5~10장 공식**(썸네일 1장 + 본문 4~9장, 내용에 맞게 짧게)에 맞는 정보성(꿀팁) 캐러셀 대본을 JSON으로만 작성하라.
 원본에 없는 숫자·법 조항·비용·이름·날짜는 지어내지 않는다.
 
 [계정 주제] {topic}
@@ -27,7 +27,7 @@ WRITE_TIP = """너는 인스타그램 저장·공유 폭발 캐러셀 전문 시
 규칙:
 1. 썸네일 제목은 아주 큰 글씨 딱 3줄. 3줄을 이어 읽으면 주어·조사가 빠짐없는 자연스러운 한 문장. 저장·공유를 부르는 구체적 호기심/이득을 주되 «모르면 손해»·«충격»·«알고 보니»·«꼭 알아야» 같은 흔한 문구 금지. 핵심 결론/기준 하나는 숨긴다. 한 줄은 10자 안팎.
 2. title_keyword: 썸네일 제목 안에 그대로 있는 핵심 낱말 하나(녹색 상자에 들어감).
-3. 본문은 6~8장(썸네일 포함 총 7~9장). 장마다 1~2줄(한 줄 15자 안팎, 줄바꿈은 \\n). 앞부분(2~3장)은 공감/문제 제기, 중간(4~6장)은 핵심 기준·방법, 마지막 1~2장에서 숨긴 핵심 답과 실전 적용 팁을 공개.
+3. 본문은 4~9장(썸네일 포함 총 5~10장). 군더더기 장으로 늘리지 말고 꼭 필요한 만큼만. 장마다 1~2줄(한 줄 15자 안팎, 줄바꿈은 \\n). 앞부분(2~3장)은 공감/문제 제기, 중간(4~6장)은 핵심 기준·방법, 마지막 1~2장에서 숨긴 핵심 답과 실전 적용 팁을 공개.
 4. 한 문장은 2~3장까지만 이어 쓰고 다음 장에서 새 문장을 시작한다. 문장 중간 장은 «~하면 / ~지만 / ~는데 / ~고 / ~니까 / ~더니» 로 끝내고, 문장이 끝나는 장은 «~함 / ~됨 / ~했음 / ~임» 처럼 받침 ㅁ 으로 끝낸다. «~요·~다·~죠» 로 끝내지 않는다.
 5. 바로 앞 장과 같은 끝말 금지. «~는데·~다는데» 는 합쳐서 2번까지. «~자» 처럼 권하는 말 금지. 앞 장과 같은 낱말로 시작 금지.
 6. keyword: 그 장 글 안에 그대로 있는 핵심 낱말 하나(녹색 글씨+밑줄).
@@ -42,7 +42,7 @@ JSON 형식:
 """
 
 FIX_TIP = """아래 정보성 꿀팁 캐러셀 대본이 검사에서 불합격했다. 지적된 곳만 최소한으로 고치고, 문제없는 장은 글자 하나 바꾸지 마라.
-고친 뒤에도 위 규칙(본문 6~8장, 끝말 «~함/~됨/~임» 또는 이어지는 말, 같은 끝말·첫 낱말 연속 금지, 핵심 낱말이 글 안에 있을 것, 원본에 없는 사실 금지)을 모두 지킨다.
+고친 뒤에도 위 규칙(본문 4~9장, 끝말 «~함/~됨/~임» 또는 이어지는 말, 같은 끝말·첫 낱말 연속 금지, 핵심 낱말이 글 안에 있을 것, 원본에 없는 사실 금지)을 모두 지킨다.
 
 [계정 주제] {topic}
 [원본 재료]
@@ -99,11 +99,11 @@ def _extract_vid(url: str) -> str:
 
 
 def code_check_tip(d: dict) -> list[str]:
-    """정보성 꿀팁 캐러셀 대본 규칙 검사 (썸네일 1 + 본문 6~8장 = 총 7~9장)."""
+    """정보성 꿀팁 캐러셀 대본 규칙 검사 (썸네일 1 + 본문 4~9장 = 총 5~10장)."""
     errs = rules.check_title(d.get("title_lines") or [], d.get("title_keyword", ""))
     sl = d.get("slides") or []
-    if not (6 <= len(sl) <= 8):
-        errs.append(f"본문이 {len(sl)}장 (6~8장 필요, 총 7~9장)")
+    if not (4 <= len(sl) <= 9):
+        errs.append(f"본문이 {len(sl)}장 (4~9장 필요, 총 5~10장)")
     for k in ("thumb_scene", "thumb_search"):
         if not d.get(k):
             errs.append(f"{k} 비어 있음")
@@ -240,14 +240,14 @@ def find_tip_videos(topic: str, channels: list[str] | None = None, limit: int = 
 
 
 def write_tip_script(title: str, transcript: str, topic: str = "", say=lambda m: None, tries: int = 5) -> dict:
-    """7~9장 황금 공식 꿀팁 대본 작성 + 코드 검사 + 읽기 검사."""
+    """5~10장 공식 꿀팁 대본 작성 + 코드 검사 + 읽기 검사."""
     src = (transcript or "")[:14000]
     topic_label = topic.strip() or "정보성 꿀팁"
     errs: list[str] = []
     d: dict = {}
     for n in range(1, tries + 1):
         if n == 1:
-            say("꿀팁 대본 쓰는 중 (7~9장 황금 공식)")
+            say("꿀팁 대본 쓰는 중 (5~10장 공식)")
             d = ai.ask_json(WRITE_TIP.format(topic=topic_label, title=title, transcript=src))
         else:
             say(f"검사에서 걸린 곳 고치는 중 ({n - 1}번째)")
@@ -273,7 +273,7 @@ def write_tip_script(title: str, transcript: str, topic: str = "", say=lambda m:
 
 def run_tip(url: str, account: str, topic: str = "",
             report: Callable[[pipeline.Progress], None] = lambda p: None) -> Path:
-    """꿀팁 유튜브 링크 하나 -> 7~9장 캐러셀 한 세트 제작."""
+    """꿀팁 유튜브 링크 하나 -> 5~10장 캐러셀 한 세트 제작."""
     def at(step: int, frac: float, msg: str):
         pct = int(sum(pipeline.WEIGHT[:step]) + pipeline.WEIGHT[step] * max(0.0, min(1.0, frac)))
         report(pipeline.Progress(step, min(pct, 99), msg))

@@ -1,4 +1,4 @@
-"""04 정보성(꿀팁) 캐러셀 화면 — 주제·참고 채널/링크 → 전문가 채널 발굴 → 조회수 높은 영상 → 7~9장 제작."""
+"""04 정보성(꿀팁) 캐러셀 화면 — 주제·참고 채널/링크 → 전문가 채널 발굴 → 조회수 높은 영상 → 5~10장 제작."""
 from __future__ import annotations
 
 from typing import Callable
@@ -63,7 +63,7 @@ class _VideoWorker(QObject):
 
 
 class TipsPage(QScrollArea):
-    """4번 메뉴: 꿀팁 정보 캐러셀 (7~9장 황금 공식)."""
+    """4번 메뉴: 꿀팁 정보 캐러셀 (5~10장 공식)."""
 
     def __init__(self, get_settings: Callable[[], dict], save_settings: Callable[[dict], None],
                  on_start: Callable[[str, str, str], None], parent: QWidget | None = None):
@@ -85,7 +85,7 @@ class TipsPage(QScrollArea):
         v.setSpacing(20)
 
         v.addWidget(_label("꿀팁 정보 캐러셀 만들기", "h1"))
-        v.addWidget(_label("계정 주제에 맞는 전문가 채널을 찾고, 조회수 높은 영상으로 7~9장 황금 공식 캐러셀을 만들어요.", "sub"))
+        v.addWidget(_label("계정 주제에 맞는 전문가 채널을 찾고, 조회수 높은 영상으로 5~10장 공식 캐러셀을 만들어요.", "sub"))
 
         # 1단계: 계정 주제 & 참고 채널/링크
         s = self.get_settings()
@@ -131,7 +131,7 @@ class TipsPage(QScrollArea):
         self.link_in = QLineEdit()
         self.link_in.setPlaceholderText("여기에 유튜브 링크를 붙여 넣거나 위에서 영상을 고르세요")
         self.account_in = QLineEdit(s.get("account", ""))
-        self.start_btn = QPushButton("▶  7~9장 꿀팁 캐러셀 만들기 시작")
+        self.start_btn = QPushButton("▶  5~10장 꿀팁 캐러셀 만들기 시작")
         self.start_btn.setObjectName("big")
         self.start_btn.clicked.connect(self._begin)
         v.addWidget(_card(

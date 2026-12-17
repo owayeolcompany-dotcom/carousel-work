@@ -338,7 +338,7 @@ class Main(QMainWindow):
         self.start.clicked.connect(self.begin)
         self.pick_tab("yt", fetch=False)
         return page(label("캐러셀 만들기", "h1"),
-                    label("조회수 높은 뉴스 영상의 내용으로 새 캐러셀(썸네일 1장 + 본문 8장 이상)을 만들어요.", "sub"),
+                    label("조회수 높은 뉴스 영상의 내용으로 새 캐러셀(썸네일 포함 5~10장, 내용에 맞게)을 만들어요.", "sub"),
                     rec_card, link_card, self.start,
                     label("버튼을 누르면 끝날 때까지 기다리기만 하면 됩니다 (보통 15~30분).", "sub"))
 
