@@ -446,6 +446,11 @@ class Main(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(pick, 2)
         row.addWidget(clear, 1)
+        self.g9_kind = QComboBox()
+        for k, lay in grid9.LAYOUTS.items():
+            self.g9_kind.addItem(lay["name"] + ("  (3×3 · 번호)" if k == "grid9" else "  (8칸 · «몇 개 해당?» 댓글 유도)"), k)
+        self.g9_kind.setCurrentIndex(max(0, self.g9_kind.findData(self.s.get("grid9_kind", "grid9"))))
+        self.g9_kind.currentIndexChanged.connect(self.g9_kind_changed)
         self.g9_topic = QLineEdit()
         self.g9_topic.setPlaceholderText("예) 나이 들수록 진짜 귀해지는 사람들")
         self.g9_sug_btn = QPushButton("💡 주제 추천 받기")
@@ -455,7 +460,7 @@ class Main(QMainWindow):
         sug_w = QWidget()
         sug_w.setObjectName("plain")
         sug_w.setLayout(self.g9_sug_box)
-        self.g9_go = QPushButton("▶  9칸 카드뉴스 만들기")
+        self.g9_go = QPushButton()
         self.g9_go.setObjectName("big")
         self.g9_go.clicked.connect(self.g9_make)
         self.g9_msg = label("", "sub")
@@ -465,14 +470,26 @@ class Main(QMainWindow):
         self.g9_open.clicked.connect(lambda: open_folder(self.g9_folder))
         self.g9_open.hide()
         self.g9_set_ref(self.s.get("grid9_ref", ""))
+        self.g9_kind_changed()
         return page(label("9칸 카드뉴스", "h1"),
-                    label("한 장 안에 3×3 칸 9개 — 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 클로드가 그려요.", "sub"),
+                    label("한 장 안에 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 클로드가 그려요.", "sub"),
+                    card(label("모양", "h2"),
+                         label("9칸(3×3 번호) 또는 2×4 공감 체크리스트(빈 체크칸 8개 · 몇 개 해당되는지 댓글로 달게).", "sub"),
+                         self.g9_kind),
                     card(label("① 레퍼런스 그림 (선택)", "h2"),
                          label("따라 하고 싶은 카드뉴스 그림을 고르면 그 그림체·색을 맞춰 만들어요. 안 고르면 기본 웹툰 그림체예요.", "sub"),
                          row, self.g9_ref_txt, self.g9_ref),
                     card(label("② 주제", "h2"), label("직접 쓰거나, 추천을 받아 하나를 누르세요.", "sub"),
                          self.g9_topic, self.g9_sug_btn, sug_w),
                     self.g9_go, self.g9_msg, self.g9_out, self.g9_open)
+
+    def g9_kind_changed(self, *_):
+        k = self.g9_kind.currentData()
+        self.s["grid9_kind"] = k
+        save_settings(self.s)
+        self.g9_go.setText("▶  " + grid9.LAYOUTS[k]["name"] + " 만들기")
+        self.g9_topic.setPlaceholderText("예) 나이 들수록 진짜 귀해지는 사람들" if k == "grid9"
+                                         else "예) 집순이 공감되면 몇 개?")
 
     def g9_set_ref(self, path):
         self.s["grid9_ref"] = path
@@ -527,7 +544,8 @@ class Main(QMainWindow):
                 b.setObjectName("seg")
                 b.clicked.connect(lambda _=False, t=t: self.g9_topic.setText(t))
                 self.g9_sug_box.addWidget(b, i // 2, i % 2)
-        self.g9_run(lambda say: grid9.suggest_topics(topic), done)
+        kind = self.g9_kind.currentData()
+        self.g9_run(lambda say: grid9.suggest_topics(topic, kind), done)
 
     def g9_make(self):
         topic = self.g9_topic.text().strip()
@@ -537,6 +555,7 @@ class Main(QMainWindow):
         ref = self.s.get("grid9_ref") or ""
         ref_p = Path(ref) if ref else None
         acc, acc_topic = self.s.get("account", ""), self.s.get("topic", "")
+        kind = self.g9_kind.currentData()
         self.g9_go.setEnabled(False)
         self.g9_open.hide()
         self.g9_out.clear()
@@ -550,7 +569,7 @@ class Main(QMainWindow):
             self.g9_msg.setText("✅ 다 만들었어요!  " + str(out))
             self.g9_out.setPixmap(QPixmap(str(out)).scaledToWidth(560, Qt.SmoothTransformation))
             self.g9_open.show()
-        self.g9_run(lambda say: grid9.make(topic, acc, acc_topic, ref_p, say), done)
+        self.g9_run(lambda say: grid9.make(topic, acc, acc_topic, ref_p, say, kind), done)
 
     # ---------- 3~8번 메뉴 바로가기 ----------
     def open_tips(self):
