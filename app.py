@@ -466,7 +466,7 @@ class Main(QMainWindow):
         self.g9_open.hide()
         self.g9_set_ref(self.s.get("grid9_ref", ""))
         return page(label("9칸 카드뉴스", "h1"),
-                    label("한 장 안에 3×3 칸 9개 — 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 구글 플로우가 그려요.", "sub"),
+                    label("한 장 안에 3×3 칸 9개 — 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 클로드가 그려요.", "sub"),
                     card(label("① 레퍼런스 그림 (선택)", "h2"),
                          label("따라 하고 싶은 카드뉴스 그림을 고르면 그 그림체·색을 맞춰 만들어요. 안 고르면 기본 웹툰 그림체예요.", "sub"),
                          row, self.g9_ref_txt, self.g9_ref),

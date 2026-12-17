@@ -57,16 +57,17 @@ def _qt():
     return _app
 
 
-def svg_to_png(svg: str, out: Path) -> Path:
+def svg_to_png(svg: str, out: Path, size: tuple[int, int] = (W, H)) -> Path:
     _qt()
+    w, h = size
     r = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     if not r.isValid():
         raise CharError("그림 코드(SVG)를 읽지 못했어요")
-    img = QImage(W, H, QImage.Format_ARGB32)
+    img = QImage(w, h, QImage.Format_ARGB32)
     img.fill(QColor("white"))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
-    r.render(p, QRectF(0, 0, W, H))
+    r.render(p, QRectF(0, 0, w, h))
     p.end()
     if not img.save(str(out)):
         raise CharError(f"그림 저장 실패: {out}")

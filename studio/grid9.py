@@ -3,9 +3,9 @@
 순서
 1. 기획(클로드): 제목·강조 낱말·9칸 문구·칸마다 장면·맨 아래 한 줄·캐릭터 설정·대표 색.
    레퍼런스 그림을 주면 클로드가 그 그림을 직접 보고 그림체·색을 읽어 기획에 반영한다.
-2. 그림(구글 플로우 · 볼케이노킷 /flow): 9장면을 3×3 한 장으로 한 번에 그린다(같은 캐릭터 유지 · 요청 1번).
-   레퍼런스 그림은 플로우에 참조로 붙여 그림체를 맞춘다. 그림 안에는 글자를 넣지 않는다.
-3. 짜기(이 PC): 그림을 9칸으로 자르고 제목·번호·칸 문구·테두리·맨 아래 한 줄을 직접 그린다(한글 깨짐 없음).
+2. 그림(클로드): 칸마다 클로드가 SVG(코드로 그리는 그림)로 같은 주인공 캐릭터를 그린다(9칸 동시에).
+   그림 안에는 글자를 넣지 않는다.
+3. 짜기(이 PC): 9칸 그림에 제목·번호·칸 문구·테두리·맨 아래 한 줄을 직접 그린다(한글 깨짐 없음).
 """
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import ai, kit, pipeline, render
+from concurrent.futures import ThreadPoolExecutor
+
+from . import ai, character, pipeline, render
 
 W, H = 1080, 1350                 # 인스타 세로 4:5
-MODEL = "Nano Banana 2.1"
-PROJ_FILE = pipeline.DATA / "grid9_flow_project.json"
 OUT_ROOT = pipeline.ROOT / "결과물"
-FIND_TRIES = 40                   # 그림 나올 때까지 확인 횟수(4.5초 간격 · 약 3분)
 
 PLAN = """너는 인스타 «9칸 카드뉴스» 기획자다. [주제]로 한 장짜리 3×3 캐릭터 인포그래픽을 기획해 JSON으로만 답하라.
 {ref_note}
@@ -105,102 +104,56 @@ def make_plan(topic: str, account_topic: str, ref: Path | None, say=lambda m: No
     raise Grid9Error("기획이 규칙을 못 맞췄어요: " + "; ".join(errs))
 
 
-def flow_prompt(d: dict, has_ref: bool) -> str:
-    cells = "\n".join(f"Panel {i} ({'top' if i <= 3 else 'middle' if i <= 6 else 'bottom'} row): {it['scene']}"
-                      for i, it in enumerate(d["items"], 1))
-    ref = ("Match the art style, line weight, coloring and character proportions of the attached reference image "
-           "exactly, but do not copy its text or layout borders. ") if has_ref else ""
-    return (f"A square image divided into an exact 3x3 grid of nine equal square panels separated by thin plain white gaps. "
-            f"{ref}Style: {d['style']}. The same main character appears in every panel: {d['character']}. "
-            f"In every panel keep the top 35% as plain soft light background with no objects (space for a caption), "
-            f"and place the character and props in the lower 65%. Absolutely no text, letters, numbers, speech-bubble "
-            f"words, logos or watermarks anywhere.\n{cells}")
+CELL = 600   # 칸 그림 한 변(px)
+
+CELL_PROMPT = """인스타 «9칸 카드뉴스»의 한 칸 그림을 SVG 로 그려라.
+[이 칸의 글] {text}
+[보여야 할 장면] {scene}
+[주인공(9칸 모두 똑같이)] {character}
+[그림 느낌] {style}
+
+규칙:
+- <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {s} {s}" width="{s}" height="{s}"> 로 시작. 배경은 밝은 단색이나 아주 단순한 배경으로 화면 전체를 채운다.
+- 위쪽 35%는 글이 들어갈 자리라 비워 둔다(배경색만). 주인공과 소품은 아래 65%에 크게.
+- 주인공 생김새(머리·얼굴·체형·옷 색)는 위 설정 그대로. 귀엽고 둥근 웹툰 캐릭터, 굵은 외곽선, 볼터치.
+- 글이 말하는 행동·태도가 그림만 봐도 보이게(표정·몸짓·소품).
+- 그림 안에 글자·숫자·로고를 넣지 않는다. <text>, <image>, 외부 링크, filter 금지. path·circle·ellipse·rect·polygon·gradient 만.
+- 실제 사람·연예인을 닮게 그리지 않는다.
+답은 ```svg 블록 하나만."""
 
 
-# ---------- 구글 플로우 (볼케이노킷 /flow) ----------
-def _profile() -> str:
-    s = kit.status()
-    profs = s.get("profiles") or []
-    if not profs:
-        raise Grid9Error("크롬의 볼케이노킷 확장이 연결되지 않았어요. 크롬을 켜 주세요.")
-    d = s.get("default_profile")
-    return d if d in profs else profs[0]
+def draw_cells(d: dict, folder: Path, say=lambda m: None) -> list[Path]:
+    """클로드가 9칸 그림을 SVG 로 그린다(동시에 · 이미 그린 칸은 건너뜀). 칸마다 3번까지 다시 시도."""
+    character._qt()   # 그림 변환 창구는 주 스레드에서 먼저 만든다
+    folder.mkdir(parents=True, exist_ok=True)
+    outs = [folder / f"칸{i + 1}.png" for i in range(9)]
+    done = [sum(o.is_file() for o in outs)]
 
+    def one(i: int) -> Path:
+        if outs[i].is_file():
+            return outs[i]
+        it, last = d["items"][i], None
+        for k in range(3):
+            try:
+                svg = character._svg_from(ai.ask_text(CELL_PROMPT.format(
+                    text=" ".join(it["lines"]), scene=it["scene"], character=d["character"],
+                    style=d["style"], s=CELL), timeout=900))
+                outs[i].with_suffix(".svg").write_text(svg, "utf-8")
+                character.svg_to_png(svg, outs[i], (CELL, CELL))
+                done[0] += 1
+                say(f"클로드가 칸 그림 그리는 중… {done[0]}/9")
+                return outs[i]
+            except (character.CharError, ai.AIError) as exc:
+                last = exc
+                time.sleep(2 * (k + 1))
+        raise Grid9Error(f"{i + 1}칸 그림을 못 그렸어요: {last}")
 
-def _flow(op: str, args: dict, timeout: int = 180):
-    r = kit._post("/flow", {"op": op, "args": args, "timeout_s": timeout, "profile": _profile()}, timeout=timeout + 30)
-    if not r.get("ok"):
-        err = str(r.get("err") or r)
-        if any(k in err.lower() for k in ("refus", "거부", "동의", "consent", "멈춤", "stopped")):
-            raise Grid9Error("구글 플로우가 이번 요청을 받지 않았어요. 잠시 뒤 직접 다시 눌러 주세요. (" + err[:120] + ")")
-        raise Grid9Error(f"구글 플로우 {op} 실패: {err[:200]}")
-    return r.get("v")
-
-
-def _project() -> str:
-    if PROJ_FILE.is_file():
-        proj = json.loads(PROJ_FILE.read_text("utf-8")).get("project")
-        if proj:
-            _flow("open", {"project": proj}, 120)
-            return proj
-    opened = _flow("open", {"title": "carousel_grid9"}, 120) or {}
-    proj = opened.get("project") or opened.get("url")
-    if not proj:
-        raise Grid9Error("구글 플로우 프로젝트를 열지 못했어요.")
-    PROJ_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PROJ_FILE.write_text(json.dumps({"project": proj}, ensure_ascii=False), "utf-8")
-    return proj
-
-
-def draw_grid(prompt: str, ref: Path | None, out: Path, say=lambda m: None) -> Path:
-    """구글 플로우로 3×3 그림 한 장. 거절되면 다시 보내지 않고 알린다(몰아 보내기 금지)."""
-    say("구글 플로우 여는 중…")
-    proj = _project()
-    _flow("settings", {"project": proj, "kind": "image", "aspect": "1:1", "model": MODEL}, 90)
-    refs = []
-    if ref:
-        say("레퍼런스 그림을 플로우에 올리는 중…")
-        up = _flow("upload", {"project": proj, "path": str(ref.resolve())}, 200) or {}
-        if not up.get("id"):
-            raise Grid9Error("레퍼런스 그림을 플로우에 올리지 못했어요.")
-        refs.append(up["id"])
-    say("구글 플로우가 9칸 그림을 그리는 중… (1~3분)")
-    sent = _flow("submit", {"project": proj, "prompt": prompt, "refs": refs, "expect_chip": [MODEL]}, 180) or {}
-    if not sent.get("accepted"):
-        raise Grid9Error("구글 플로우가 그리기 요청을 받지 않았어요. 플로우 창을 확인한 뒤 다시 눌러 주세요.")
-    after = float(sent["clicked_at"])
-    args = {"project": proj, "prompt": " ".join(prompt.split()), "after": after}
-    for _ in range(FIND_TRIES):
-        res = _flow("find", args, 60) or {}
-        if res.get("refusals"):
-            raise Grid9Error("구글 플로우가 이 그림을 거절했어요. 주제를 바꾸거나 잠시 뒤 다시 해 주세요.")
-        for hit in res.get("hits") or []:
-            if hit.get("kind") != "image" or float(hit.get("t") or 0) < after * 1000 - 4000:
-                continue
-            if hit.get("fail"):
-                raise Grid9Error(f"구글 플로우 그림 실패: {hit['fail']}")
-            if hit.get("id") and (hit.get("src") or hit.get("url")):
-                got = _flow("fetchmedia", {"url": hit.get("src") or hit.get("url"), "id": hit["id"]}, 180) or {}
-                src = Path(got.get("file") or "")
-                if not src.is_file():
-                    raise Grid9Error("플로우 그림을 내려받지 못했어요.")
-                out.write_bytes(src.read_bytes())
-                src.unlink(missing_ok=True)
-                return out
-        time.sleep(4.5)
-    raise Grid9Error("구글 플로우 그림이 시간 안에 나오지 않았어요. 플로우 창을 확인해 주세요.")
+    say("클로드가 칸 그림 그리는 중… 0/9 (2~5분)")
+    with ThreadPoolExecutor(max_workers=9) as ex:
+        return list(ex.map(one, range(9)))
 
 
 # ---------- 짜기 ----------
-def split9(img: Image.Image) -> list[Image.Image]:
-    """3×3 그림을 9칸으로. 칸 사이 흰 틈은 가장자리 3%를 잘라 없앤다."""
-    w, h = img.size
-    cw, ch = w / 3, h / 3
-    m = 0.03
-    return [img.crop((int(c * cw + cw * m), int(r * ch + ch * m), int((c + 1) * cw - cw * m), int((r + 1) * ch - ch * m)))
-            for r in range(3) for c in range(3)]
-
-
 def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(render.installed_fonts()[0]), size)
 
@@ -253,12 +206,12 @@ def compose(d: dict, cells: list[Image.Image], account: str, out: Path) -> Path:
         num = str(i + 1)
         dr.text((x + 30 - dr.textlength(num, font=nf) / 2, y + 13), num, font=nf, fill="white")
         lines = [l.strip() for l in it["lines"] if l.strip()]
-        size = min(_fit(dr, l, cw - 70, 36).size for l in lines)
+        size = min(_fit(dr, l, cw - 74, 36).size for l in lines)
         lf = _font(size)
         ly = y + 20
         for l in lines:
             lw = dr.textlength(l, font=lf)
-            dr.text((x + (cw - lw) / 2 + 12, ly), l, font=lf, fill=(17, 17, 17),
+            dr.text((max(x + (cw - lw) / 2, x + 58), ly), l, font=lf, fill=(17, 17, 17),
                     stroke_width=3, stroke_fill="white")
             ly += size + 8
     # 맨 아래 한 줄
@@ -294,10 +247,12 @@ def make(topic: str, account: str, account_topic: str, ref: Path | None,
     folder = OUT_ROOT / f"{time.strftime('%Y%m%d_%H%M%S')}_9칸_{safe}"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "기획.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
-    raw = draw_grid(flow_prompt(d, bool(ref)), ref, folder / "플로우_원본.png", say)
-    say("9칸으로 자르고 글자 넣는 중…")
-    with Image.open(raw) as g:
-        cells = split9(g.convert("RGB"))
+    paths = draw_cells(d, folder / "칸그림", say)
+    say("9칸에 글자 넣는 중…")
+    cells = []
+    for c in paths:
+        with Image.open(c) as g:
+            cells.append(g.convert("RGB"))
     out = compose(d, cells, account, folder / "9칸카드.jpg")
     (folder / "설명글.txt").write_text(d.get("caption", "") + "\n\n" + d.get("hashtags", ""), "utf-8")
     _remember(topic, folder)
