@@ -28,13 +28,19 @@ OUT_ROOT = pipeline.ROOT / "결과물"
 LAYOUTS = {
     "grid9": {"name": "9칸 카드뉴스", "n": 9, "cols": 3, "rows": 3, "cell": (600, 600), "max_len": 9, "top": 35},
     "check8": {"name": "2×4 공감 체크리스트", "n": 8, "cols": 2, "rows": 4, "cell": (720, 384), "max_len": 12, "top": 48},
+    "pick6": {"name": "3×2 번호 고르기", "n": 6, "cols": 3, "rows": 2, "cell": (420, 712), "max_len": 7, "top": 30},
 }
+TAGS = {"grid9": "9칸", "check8": "체크8칸", "pick6": "고르기6칸"}
+DESCS = {"grid9": "(3×3 · 번호)", "check8": "(8칸 · «몇 개 해당?» 댓글 유도)", "pick6": "(6칸 · «몇 번 골라?» 댓글 유도)"}
 
 KIND_NOTE = {
     "grid9": "",
     "check8": ("[모양: 2×4 공감 체크리스트] 보는 사람이 «나도 이거!» 하며 몇 개 해당되는지 세어 보게 만든다. "
                "title 은 «~ 공감되면 몇 개?», «~하는 사람 특징» 같은 체크 유도형. items 는 누구나 겪는 구체적 상황·습관을 "
                "짧게(예: «답장 미루다 까먹음»). bottom 은 댓글 유도 한 줄(예: «몇 개 해당되는지 댓글로 알려 주세요!»)."),
+    "pick6": ("[모양: 3×2 번호 고르기] 보는 사람이 6개 중 하나를 골라 번호를 댓글로 달게 만든다. "
+              "title 은 «당신의 선택은?», «~ 하나만 고른다면?» 같은 선택 유도형. items 는 서로 뚜렷이 다른 선택지 6개(취향·유형·상황 반응). "
+              "bottom 은 댓글 유도 한 줄(예: «나는 몇 번? 댓글로 골라 주세요!»)."),
 }
 
 PLAN = """너는 인스타 «9칸 카드뉴스» 기획자다. [주제]로 한 장짜리 {cols}×{rows} 칸 캐릭터 인포그래픽을 기획해 JSON으로만 답하라.
@@ -82,9 +88,17 @@ SUGGEST_CHECK = """인스타 «2×4 공감 체크리스트»(한 장에 8칸 · 
 JSON: {{"topics":["", ...]}}"""
 
 
+SUGGEST_PICK = """인스타 «3×2 번호 고르기»(한 장에 6칸 · 칸마다 선택지 하나 + 캐릭터 그림 · «몇 번 골라?» 댓글 유도) 주제를 8개 추천하라.
+예: «무인도에 딱 하나 가져간다면?», «내 연애 스타일은 몇 번?», «주말에 제일 하고 싶은 것은?».
+[계정 주제] {account_topic}
+[이미 쓴 주제] {used}
+조건: 6개 선택지로 나누기 좋고 누구나 하나쯤 고르고 싶은 주제, 서로 겹치지 않게, 각 12~22자.
+JSON: {{"topics":["", ...]}}"""
+
+
 def suggest_topics(account_topic: str, kind: str = "grid9") -> list[str]:
     used = [h.get("topic", "") for h in _history()][-20:]
-    tpl = SUGGEST_CHECK if kind == "check8" else SUGGEST
+    tpl = {"check8": SUGGEST_CHECK, "pick6": SUGGEST_PICK}.get(kind, SUGGEST)
     r = ai.ask_json(tpl.format(account_topic=account_topic or "생활 정보", used=", ".join(used) or "없음"),
                     timeout=300)
     return [t.strip() for t in (r.get("topics") or []) if isinstance(t, str) and t.strip()][:8]
@@ -269,7 +283,7 @@ def make(topic: str, account: str, account_topic: str, ref: Path | None,
          say: Callable[[str], None] = lambda m: None, kind: str = "grid9") -> Path:
     if kind not in LAYOUTS:
         raise Grid9Error(f"모르는 모양이에요: {kind}")
-    tag = "9칸" if kind == "grid9" else "체크8칸"
+    tag = TAGS[kind]
     topic = topic.strip()
     if not topic:
         raise Grid9Error("주제를 넣거나 추천에서 골라 주세요.")
