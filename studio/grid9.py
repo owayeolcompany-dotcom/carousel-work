@@ -26,8 +26,8 @@ OUT_ROOT = pipeline.ROOT / "결과물"
 
 # 모양: 9칸(3×3 번호) · 2×4 공감 체크리스트(빈 체크칸 · «몇 개 해당?» 댓글 유도)
 LAYOUTS = {
-    "grid9": {"name": "9칸 카드뉴스", "n": 9, "cols": 3, "rows": 3, "cell": (600, 600), "max_len": 9},
-    "check8": {"name": "2×4 공감 체크리스트", "n": 8, "cols": 2, "rows": 4, "cell": (720, 384), "max_len": 12},
+    "grid9": {"name": "9칸 카드뉴스", "n": 9, "cols": 3, "rows": 3, "cell": (600, 600), "max_len": 9, "top": 35},
+    "check8": {"name": "2×4 공감 체크리스트", "n": 8, "cols": 2, "rows": 4, "cell": (720, 384), "max_len": 12, "top": 48},
 }
 
 KIND_NOTE = {
@@ -138,7 +138,7 @@ CELL_PROMPT = """인스타 «9칸 카드뉴스»의 한 칸 그림을 SVG 로 �
 
 규칙:
 - <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"> 로 시작. 배경은 밝은 단색이나 아주 단순한 배경으로 화면 전체를 채운다.
-- 위쪽 35%는 글이 들어갈 자리라 비워 둔다(배경색만). 주인공과 소품은 아래 65%에 크게.
+- 위쪽 {top}%는 글 두 줄이 들어갈 자리라 비워 둔다(배경색만 · 머리·소품도 넘어오지 않게). 주인공과 소품은 아래 {rest}%에 크게.
 - 주인공 생김새(머리·얼굴·체형·옷 색)는 위 설정 그대로. 귀엽고 둥근 웹툰 캐릭터, 굵은 외곽선, 볼터치.
 - 글이 말하는 행동·태도가 그림만 봐도 보이게(표정·몸짓·소품).
 - 그림 안에 글자·숫자·로고를 넣지 않는다. <text>, <image>, 외부 링크, filter 금지. path·circle·ellipse·rect·polygon·gradient 만.
@@ -150,7 +150,7 @@ def draw_cells(d: dict, folder: Path, say=lambda m: None, kind: str = "grid9") -
     """클로드가 칸 그림을 SVG 로 그린다(동시에 · 이미 그린 칸은 건너뜀). 칸마다 3번까지 다시 시도."""
     character._qt()   # 그림 변환 창구는 주 스레드에서 먼저 만든다
     folder.mkdir(parents=True, exist_ok=True)
-    n, (cw, ch) = LAYOUTS[kind]["n"], LAYOUTS[kind]["cell"]
+    n, (cw, ch), top = LAYOUTS[kind]["n"], LAYOUTS[kind]["cell"], LAYOUTS[kind]["top"]
     outs = [folder / f"칸{i + 1}.png" for i in range(n)]
     done = [sum(o.is_file() for o in outs)]
 
@@ -162,7 +162,7 @@ def draw_cells(d: dict, folder: Path, say=lambda m: None, kind: str = "grid9") -
             try:
                 svg = character._svg_from(ai.ask_text(CELL_PROMPT.format(
                     text=" ".join(it["lines"]), scene=it["scene"], character=d["character"],
-                    style=d["style"], w=cw, h=ch), timeout=900))
+                    style=d["style"], w=cw, h=ch, top=top, rest=100 - top), timeout=900))
                 outs[i].with_suffix(".svg").write_text(svg, "utf-8")
                 character.svg_to_png(svg, outs[i], (cw, ch))
                 done[0] += 1
