@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGrid
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import ai, kit, phone, pipeline, recommend, updater  # noqa: E402
+from studio import ai, instagram, kit, phone, pipeline, recommend, updater  # noqa: E402
 from studio.tips_page import TipsPage  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
@@ -140,6 +140,21 @@ class Worker(QObject):
             self.finished.emit(str(out))
         except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             self.failed.emit(str(exc))
+
+
+class UploadWorker(QObject):
+    log = Signal(str)
+    done = Signal(str, str)             # 게시물 주소, 오류
+
+    def __init__(self, folder: Path, token: str):
+        super().__init__()
+        self.folder, self.token = folder, token
+
+    def run(self):
+        try:
+            self.done.emit(instagram.publish_carousel(self.folder, self.token, self.log.emit), "")
+        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
+            self.done.emit("", str(exc))
 
 
 class RecWorker(QObject):
@@ -275,7 +290,7 @@ class Main(QMainWindow):
                  ("3", "계정 결 잡기", lambda: self.go(self.settings_pg)),
                  ("4", "꿀팁 정보 캐러셀", self.open_tips),
                  ("5", "요즘 화제 이슈", self.open_issue),
-                 ("6", "폰으로 자동 올리기", self.open_phone),
+                 ("6", "인스타 자동 올리기", lambda: self.go(self.settings_pg)),
                  ("7", "소재 폭 넓히기", self.open_widen),
                  ("8", "매일 자동으로", self.open_cookie)]
         for i, (no, name, fn) in enumerate(tiles):
@@ -625,9 +640,42 @@ class Main(QMainWindow):
         b1.clicked.connect(lambda: open_folder(self.r_folder))
         b2 = QPushButton("새로 만들기")
         b2.clicked.connect(lambda: (self.link.clear(), self.go(self.make)))
+        self.up_btn = QPushButton("📤 인스타에 올리기")
+        self.up_btn.setObjectName("big")
+        self.up_btn.clicked.connect(self.upload_now)
+        btns.addWidget(self.up_btn, 2)
         btns.addWidget(b1, 2)
         btns.addWidget(b2, 1)
-        return page(self.r_banner, self.r_title, self.r_grid, btns)
+        self.up_msg = label("", "sub")
+        return page(self.r_banner, self.r_title, self.r_grid, btns, self.up_msg)
+
+    def upload_now(self):
+        if getattr(self, "up_thread", None):
+            return
+        if not self.s.get("ig_token"):
+            QMessageBox.information(self, "인스타 연결", "설정 화면의 «인스타 자동 올리기»에 연결 열쇠(토큰)를 먼저 넣어 주세요.\n"
+                                    "받는 방법은 «인스타_자동업로드_안내.md»에 적어 두었어요.")
+            return
+        self.up_btn.setEnabled(False)
+        self.up_msg.setText("인스타에 올리는 중…")
+        self.up_thread = QThread()
+        self.up_worker = UploadWorker(self.r_folder, self.s["ig_token"])
+        self.up_worker.moveToThread(self.up_thread)
+        self.up_thread.started.connect(self.up_worker.run)
+        self.up_worker.log.connect(self.up_msg.setText)
+        self.up_worker.done.connect(self.upload_done)
+        self.up_thread.start()
+
+    def upload_done(self, link, err):
+        self.up_thread.quit()
+        self.up_thread.wait()
+        self.up_thread = None
+        if err:
+            self.up_btn.setEnabled(True)
+            self.up_msg.setText("❌ 못 올렸어요: " + err)
+            return
+        self.up_btn.setText("✅ 인스타에 올렸어요")
+        self.up_msg.setText("올린 게시물: " + link)
 
     def show_result(self, folder: Path):
         self.r_folder = folder
@@ -650,17 +698,32 @@ class Main(QMainWindow):
             box.addWidget(img)
             box.addWidget(cap)
             self.r_grid.addWidget(w, i // 5, i % 5)
+        posted = (folder / "인스타_업로드.json").is_file()
+        self.up_btn.setEnabled(not posted)
+        self.up_btn.setText("✅ 인스타에 올렸어요" if posted else "📤 인스타에 올리기")
+        self.up_msg.setText("")
         self.stack.setCurrentWidget(self.result)
+        if not posted and self.s.get("ig_auto") and self.s.get("ig_token"):
+            self.upload_now()
 
     # ---------- 설정 ----------
     def build_settings(self):
         self.set_acc = QLineEdit(self.s["account"])
         self.set_topic = QLineEdit(self.s["topic"])
+        self.set_token = QLineEdit(self.s.get("ig_token", ""))
+        self.set_token.setEchoMode(QLineEdit.Password)
+        self.set_token.setPlaceholderText("인스타 연결 열쇠(토큰)를 붙여 넣으세요 (IGAA… 로 시작)")
+        self.set_auto = QCheckBox("캐러셀이 다 만들어지면 인스타에 바로 자동으로 올리기")
+        self.set_auto.setChecked(bool(self.s.get("ig_auto")))
+        self.ig_state = label("", "sub")
+        ig_check = QPushButton("연결 확인하기")
+        ig_check.clicked.connect(self.check_ig)
         save = QPushButton("저장하기")
         save.setObjectName("big")
 
         def do():
-            self.s.update(account=self.set_acc.text().strip(), topic=self.set_topic.text().strip())
+            self.s.update(account=self.set_acc.text().strip(), topic=self.set_topic.text().strip(),
+                          ig_token=self.set_token.text().strip(), ig_auto=self.set_auto.isChecked())
             save_settings(self.s)
             self.account.setText(self.s["account"])
             self.rec_cache = {}
@@ -684,7 +747,22 @@ class Main(QMainWindow):
         QTimer.singleShot(300, self.check_links)
         return page(label("설정", "h1"), links,
                     card(label("내 계정 이름 (캐러셀 왼쪽 위 이름표에 들어가요)", "h2"), self.set_acc,
-                         label("내 계정 주제 (추천 소재를 찾을 때 써요)", "h2"), self.set_topic), save)
+                         label("내 계정 주제 (추천 소재를 찾을 때 써요)", "h2"), self.set_topic),
+                    card(label("📤 인스타 자동 올리기 (아이폰·안드로이드 모두 · 폰 필요 없음)", "h2"),
+                         label("인스타 공식 API로 이 컴퓨터에서 바로 올려요. 프로페셔널 계정(비즈니스·크리에이터)만 돼요.\n"
+                               "열쇠(토큰) 받는 방법은 프로그램 폴더의 «인스타_자동업로드_안내.md»를 보세요.", "sub"),
+                         self.set_token, self.set_auto, ig_check, self.ig_state), save)
+
+    def check_ig(self):
+        self.ig_state.setText("확인 중…")
+        QApplication.processEvents()
+        try:
+            me = instagram.whoami(self.set_token.text())
+            self.ig_state.setText(f"✅ 연결됐어요: @{me.get('username')}  («저장하기»도 눌러 주세요)")
+            self.ig_state.setStyleSheet(f"color:{G};font-weight:700;")
+        except instagram.UploadError as exc:
+            self.ig_state.setText("❌ " + str(exc))
+            self.ig_state.setStyleSheet("color:#DC2626;font-weight:700;")
 
     def check_links(self):
         for lab in (self.ai_state, self.kit_state):
