@@ -78,10 +78,12 @@ def sentences(slides: list[dict]) -> list[str]:
 BODY_MIN, BODY_MAX = 4, 9   # 썸네일 포함 총 5~10장 (인스타 공식 API 최대 10장)
 
 
-def code_check(d: dict) -> list[str]:
+def code_check(d: dict, count: int | None = None) -> list[str]:
     errs = rules.check_title(d.get("title_lines") or [], d.get("title_keyword", ""))
     sl = d.get("slides") or []
-    if not BODY_MIN <= len(sl) <= BODY_MAX:
+    if count and len(sl) != count - 1:
+        errs.append(f"본문이 {len(sl)}장 (표지 포함 총 {count}장 = 본문 {count - 1}장이어야 함)")
+    elif not BODY_MIN <= len(sl) <= BODY_MAX:
         errs.append(f"본문이 {len(sl)}장 (본문 {BODY_MIN}~{BODY_MAX}장, 총 {BODY_MIN + 1}~{BODY_MAX + 1}장 필요)")
     for k in ("thumb_scene", "thumb_search"):
         if not d.get(k):
@@ -92,7 +94,10 @@ def code_check(d: dict) -> list[str]:
     return errs + rules.check_body(sl)
 
 
-def write(title: str, transcript: str, say=lambda m: None, tries: int = 5) -> dict:
+def write(title: str, transcript: str, say=lambda m: None, tries: int = 5, count: int | None = None) -> dict:
+    """count: 표지 포함 총 장수(5~10). 비우면 내용에 맞게."""
+    count = max(BODY_MIN + 1, min(BODY_MAX + 1, int(count))) if count else None
+    extra = f"\n\n[장수 지정] 본문은 정확히 {count - 1}장(표지 포함 총 {count}장)으로 쓴다." if count else ""
     """처음 한 번 쓰고, 불합격이면 지적된 곳만 고친다 (매번 새로 쓰면 다른 곳이 또 틀린다)."""
     src = transcript[:14000]
     errs: list[str] = []
@@ -100,11 +105,11 @@ def write(title: str, transcript: str, say=lambda m: None, tries: int = 5) -> di
     for n in range(1, tries + 1):
         if n == 1:
             say("대본 쓰는 중")
-            d = ai.ask_json(WRITE.format(title=title, transcript=src))
+            d = ai.ask_json(WRITE.format(title=title, transcript=src) + extra)
         else:
             say(f"검사에서 걸린 곳 고치는 중 ({n - 1}번째)")
-            d = ai.ask_json(FIX.format(transcript=src, draft=json.dumps(d, ensure_ascii=False), errs="\n- ".join(errs)))
-        errs = code_check(d)
+            d = ai.ask_json(FIX.format(transcript=src, draft=json.dumps(d, ensure_ascii=False), errs="\n- ".join(errs)) + extra)
+        errs = code_check(d, count)
         if errs:
             continue
         say("대본 문장 읽기 검사 중")

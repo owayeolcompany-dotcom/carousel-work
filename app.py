@@ -8,52 +8,66 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QPixmap
+from PySide6.QtCore import QObject, QSize, QThread, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
                                QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import ai, grid9, instagram, kit, phone, pipeline, recommend, updater  # noqa: E402
-from studio.tips_page import TipsPage  # noqa: E402
+from studio import ai, community, instagram, kit, phone, pipeline, preview, recommend, render, updater  # noqa: E402
 
 SETTINGS = pipeline.DATA / "설정.json"
-G = "#16A34A"
+G = "#7C3AED"          # 보라 (주 색)
+O = "#F97316"          # 주황 (그라데이션 끝)
+GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {G}, stop:1 {O})"
+OK = "#16A34A"
 _UI_FONT = "Apple SD Gothic Neo" if sys.platform == "darwin" else "Malgun Gothic"
 
 QSS = f"""
-QWidget {{ background: #F4F5F7; color: #111827; font-family: '{_UI_FONT}', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 21px; }}
-QLabel#h1 {{ font-size: 34px; font-weight: 900; }}
-QLabel#h2 {{ font-size: 26px; font-weight: 900; }}
-QLabel#sub {{ color: #374151; font-size: 20px; }}
-QLabel#h3 {{ font-size: 19px; font-weight: 800; color: #374151; }}
-QLabel#small {{ font-size: 16px; color: #6B7280; }}
-QLabel#warn {{ font-size: 18px; color: #B45309; font-weight: 700; }}
-QFrame#prow {{ background: white; border: 2px solid #E5E7EB; border-radius: 16px; }}
+QWidget {{ background: #F5F6FA; color: #1F2330; font-family: '{_UI_FONT}', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 18px; }}
+QLabel#h1 {{ font-size: 30px; font-weight: 800; }}
+QLabel#h2 {{ font-size: 21px; font-weight: 800; }}
+QLabel#sub {{ color: #4B5263; font-size: 17px; }}
+QLabel#h3 {{ font-size: 17px; font-weight: 700; color: #4B5263; }}
+QLabel#small {{ font-size: 15px; color: #8A90A0; }}
+QLabel#warn {{ font-size: 16px; color: #B45309; font-weight: 700; }}
+QFrame#prow {{ background: white; border: 1px solid #E6E8EF; border-radius: 14px; }}
 QFrame#prow QLabel, QFrame#prow QCheckBox {{ background: white; }}
-QFrame#prow QLineEdit {{ min-height: 34px; font-size: 18px; padding: 4px 10px; border-radius: 10px; }}
+QFrame#prow QLineEdit {{ min-height: 30px; font-size: 16px; padding: 4px 10px; border-radius: 10px; }}
 QWidget#plain {{ background: transparent; }}
-QPushButton#seg {{ padding: 12px; font-size: 19px; }}
-QPushButton#seg:checked {{ border: 3px solid {G}; background: #F0FDF4; color: {G}; }}
-QPushButton#soft {{ background: #F0FDF4; border: 2px solid {G}; color: #15803D; }}
-QCheckBox#toggle {{ background: white; font-size: 19px; font-weight: 800; spacing: 10px; }}
-QCheckBox#toggle::indicator {{ width: 56px; height: 30px; border-radius: 15px; background: #D1D5DB; }}
+QPushButton#seg {{ padding: 10px; font-size: 17px; }}
+QPushButton#seg:checked {{ border: 2px solid {G}; background: #F3EEFF; color: {G}; }}
+QPushButton#soft {{ background: #F3EEFF; border: 1px solid #DCCFFD; color: {G}; }}
+QCheckBox#toggle {{ background: white; font-size: 17px; font-weight: 700; spacing: 10px; }}
+QCheckBox#toggle::indicator {{ width: 48px; height: 26px; border-radius: 13px; background: #D1D5DB; }}
 QCheckBox#toggle::indicator:checked {{ background: {G}; }}
-QComboBox {{ background: white; border: 2px solid #9CA3AF; border-radius: 14px; padding: 8px 16px; font-size: 21px; min-height: 52px; }}
-QPlainTextEdit#term {{ background: #0F172A; color: #E2E8F0; border-radius: 14px; padding: 12px; font-family: Consolas, 'Malgun Gothic'; font-size: 16px; }}
-QFrame#card {{ background: white; border: 2px solid #E5E7EB; border-radius: 20px; }}
-QFrame#card QLabel {{ background: white; }}
-QPushButton {{ background: white; border: 2px solid #9CA3AF; border-radius: 16px; padding: 18px; font-size: 22px; font-weight: 700; }}
-QPushButton:hover {{ border-color: {G}; }}
-QPushButton#big {{ background: {G}; color: white; border: none; font-size: 32px; font-weight: 900; padding: 26px; }}
-QPushButton#big:disabled {{ background: #9CA3AF; }}
-QPushButton#tile {{ text-align: left; padding: 20px; min-height: 120px; min-width: 200px; font-size: 22px; font-weight: 900; }}
-QPushButton#pick {{ text-align: left; padding: 14px 20px; font-size: 21px; font-weight: 700; min-height: 84px; }}
-QPushButton#pick:checked {{ border: 3px solid {G}; background: #F0FDF4; }}
-QLineEdit {{ background: white; border: 2px solid #9CA3AF; border-radius: 14px; padding: 8px 16px; font-size: 22px; min-height: 52px; }}
-QProgressBar {{ border: none; border-radius: 18px; background: #E5E7EB; height: 44px; text-align: center; font-size: 24px; font-weight: 900; }}
-QProgressBar::chunk {{ background: {G}; border-radius: 18px; }}
+QComboBox {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 6px 14px; font-size: 18px; min-height: 44px; }}
+QPlainTextEdit#term {{ background: #14151B; color: #E2E8F0; border-radius: 12px; padding: 12px; font-family: Consolas, 'Malgun Gothic'; font-size: 15px; }}
+QFrame#card {{ background: white; border: 1px solid #E6E8EF; border-radius: 18px; }}
+QFrame#card QLabel, QFrame#card QCheckBox {{ background: white; }}
+QPushButton {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 12px 18px; font-size: 18px; font-weight: 700; }}
+QPushButton:hover {{ border-color: {G}; color: {G}; }}
+QPushButton:disabled {{ color: #A0A6B4; }}
+QPushButton#big {{ background: {GRAD}; color: white; border: none; font-size: 22px; font-weight: 800; padding: 18px; border-radius: 14px; }}
+QPushButton#big:hover {{ color: white; }}
+QPushButton#big:disabled {{ background: #C5C9D3; }}
+QPushButton#pick {{ text-align: left; padding: 12px 18px; font-size: 17px; font-weight: 600; min-height: 64px; }}
+QPushButton#pick:checked {{ border: 2px solid {G}; background: #F3EEFF; }}
+QLineEdit {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 6px 14px; font-size: 18px; min-height: 44px; }}
+QLineEdit:focus, QComboBox:focus {{ border: 2px solid {G}; }}
+QProgressBar {{ border: none; border-radius: 10px; background: #ECEEF4; height: 22px; text-align: center; font-size: 15px; font-weight: 800; color: #1F2330; }}
+QProgressBar::chunk {{ background: {GRAD}; border-radius: 10px; }}
+QFrame#side {{ background: #15161C; }}
+QFrame#side QLabel {{ background: #15161C; color: white; }}
+QPushButton#nav {{ background: transparent; color: #C9CCD6; border: none; border-radius: 10px; text-align: left; padding: 11px 14px; font-size: 17px; font-weight: 600; }}
+QPushButton#nav:hover {{ background: #23252E; color: white; }}
+QPushButton#nav:checked {{ background: #2B2D38; color: white; font-weight: 800; }}
+QPushButton#oneclick {{ background: {GRAD}; color: white; border: none; border-radius: 14px; padding: 14px; font-size: 18px; font-weight: 800; text-align: left; }}
+QFrame#hero {{ background: {GRAD}; border: none; border-radius: 20px; }}
+QFrame#hero QLabel {{ background: transparent; color: white; }}
+QFrame#stat {{ background: white; border: 1px solid #E6E8EF; border-radius: 16px; }}
+QFrame#stat QLabel {{ background: white; }}
 """
 
 
@@ -130,13 +144,13 @@ class Worker(QObject):
     finished = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, url: str, account: str):
+    def __init__(self, url: str, account: str, style: dict | None = None):
         super().__init__()
-        self.url, self.account = url, account
+        self.url, self.account, self.style = url, account, dict(style or {})
 
     def run(self):
         try:
-            out = pipeline.run(self.url, self.account, lambda p: self.progress.emit(p.step, p.percent, p.message))
+            out = pipeline.run(self.url, self.account, lambda p: self.progress.emit(p.step, p.percent, p.message), self.style)
             self.finished.emit(str(out))
         except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             self.failed.emit(str(exc))
@@ -237,472 +251,566 @@ class PairWorker(QObject):
 
 
 class Main(QMainWindow):
+    NAV = [("home", "🏠  홈"), ("make", "🖼  캐러셀 만들기"), ("auto", "⚡  자동제작"), ("cookie", "🍪  쿠키작업"),
+           ("phone_up", "📱  폰 업로드"), ("pc_up", "💻  PC 업로드"), ("sched", "⏰  자동 시작"),
+           ("phone", "🔌  폰 연결"), ("command", "💬  명령하기"), ("settings", "⚙  설정")]
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("인스타 오토 스튜디오")
-        self.resize(1280, 900)
+        self.resize(1360, 900)
         self.s = load_settings()
         self.rec_page = 0
         self.stack = QStackedWidget()
-        self.home = self.build_home()
+        self.pages = {}
         self.make = self.build_make()
         self.run_pg = self.build_progress()
         self.result = self.build_result()
         self.settings_pg = self.build_settings()
         self.phone_pg = self.build_phone()
         self.cookie_pg = self.build_cookie()
-        self.tips_pg = TipsPage(lambda: self.s, self.save_tips_settings, self.start_from_tips)
-        self.grid9_pg = self.build_grid9()
-        for w in (self.home, self.make, self.run_pg, self.result, self.settings_pg, self.phone_pg, self.cookie_pg,
-                  self.tips_pg, self.grid9_pg):
+        self.auto_pg = self.build_auto()
+        self.phone_up_pg = self.build_phone_up()
+        self.pc_up_pg = self.build_pc_up()
+        self.sched_pg = self.build_sched()
+        self.command_pg = self.build_command()
+        self.home = self.build_home()
+        self.pages = {"home": self.home, "make": self.make, "auto": self.auto_pg, "cookie": self.cookie_pg,
+                      "phone_up": self.phone_up_pg, "pc_up": self.pc_up_pg, "sched": self.sched_pg,
+                      "phone": self.phone_pg, "command": self.command_pg, "settings": self.settings_pg}
+        for w in list(self.pages.values()) + [self.run_pg, self.result]:
             self.stack.addWidget(w)
         root = QWidget()
-        v = QVBoxLayout(root)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(0)
-        v.addWidget(self.header())
-        v.addWidget(self.stack)
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        h.addWidget(self.sidebar())
+        h.addWidget(self.stack, 1)
         self.setCentralWidget(root)
+        self.nav_to("home")
 
-    # ---------- 공통 머리 ----------
-    def header(self) -> QWidget:
-        h = QFrame()
-        h.setObjectName("hdr")
-        h.setStyleSheet("QFrame#hdr{background:white;border-bottom:2px solid #E5E7EB;} QLabel{background:white;border:none;}")
-        l = QHBoxLayout(h)
-        l.setContentsMargins(32, 14, 32, 14)
+    # ---------- 왼쪽 메뉴 ----------
+    def sidebar(self) -> QWidget:
+        f = QFrame()
+        f.setObjectName("side")
+        f.setFixedWidth(250)
+        v = QVBoxLayout(f)
+        v.setContentsMargins(16, 22, 16, 18)
+        v.setSpacing(4)
+        top = QHBoxLayout()
         logo = label("인", wrap=False)
-        logo.setFixedSize(48, 48)
+        logo.setFixedSize(42, 42)
         logo.setAlignment(Qt.AlignCenter)
-        logo.setStyleSheet(f"background:{G};color:white;border-radius:12px;font-size:24px;font-weight:900;")
-        l.addWidget(logo)
-        t = label("인스타 오토 스튜디오", wrap=False)
-        t.setStyleSheet("font-size:28px;font-weight:900;")
-        l.addWidget(t)
-        l.addStretch(1)
-        self.upd_btn = QPushButton("⬇ 업데이트")
-        self.upd_btn.setObjectName("soft")
-        self.upd_btn.clicked.connect(self.do_update)
-        l.addWidget(self.upd_btn)
-        QTimer.singleShot(1500, lambda: self.run_update(False))
-        for text, fn in (("처음 화면", lambda: self.go(self.home)), ("폰 연결", self.open_phone),
-                         ("설정", lambda: self.go(self.settings_pg))):
+        logo.setStyleSheet(f"background:{GRAD};color:white;border-radius:12px;font-size:20px;font-weight:900;")
+        top.addWidget(logo)
+        name = label("인스타\n오토 스튜디오", wrap=False)
+        name.setStyleSheet("font-size:15px;font-weight:800;line-height:110%;")
+        top.addWidget(name, 1)
+        v.addLayout(top)
+        v.addSpacing(18)
+        self.nav_btns = {}
+        for key, text in self.NAV:
             b = QPushButton(text)
-            b.clicked.connect(fn)
-            l.addWidget(b)
-        return h
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.nav_to(k))
+            self.nav_btns[key] = b
+            v.addWidget(b)
+        v.addStretch(1)
+        one = QPushButton("🚀  원클릭\n만들기 → 올리기를 한 번에")
+        one.setObjectName("oneclick")
+        one.clicked.connect(self.open_oneclick)
+        v.addWidget(one)
+        v.addSpacing(8)
+        self.upd_btn = QPushButton("⬇ 업데이트")
+        self.upd_btn.setObjectName("nav")
+        self.upd_btn.clicked.connect(self.do_update)
+        v.addWidget(self.upd_btn)
+        QTimer.singleShot(1500, lambda: self.run_update(False))
+        return f
+
+    def nav_to(self, key):
+        w = self.pages.get(key)
+        if w is None:
+            return
+        if not self.go(w):
+            return
+        for k, b in self.nav_btns.items():
+            b.setChecked(k == key)
+        hook = {"home": self.refresh_home, "cookie": self.open_cookie_refresh, "phone": self.open_phone_refresh,
+                "phone_up": self.pu_refresh, "pc_up": self.pc_refresh, "sched": self.sched_refresh}.get(key)
+        if hook:
+            hook()
 
     def go(self, w):
-        if self.stack.currentWidget() is self.run_pg and getattr(self, "busy", False):
+        if self.stack.currentWidget() is self.run_pg and getattr(self, "busy", False) and w is not self.run_pg:
             QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요. 끝날 때까지 기다려 주세요.")
-            return
+            return False
         self.stack.setCurrentWidget(w)
+        if hasattr(self, "nav_btns"):
+            key = next((k for k, pw in self.pages.items() if pw is w), None)
+            for k, b in self.nav_btns.items():
+                b.setChecked(k == key)
+        return True
 
-    # ---------- 처음 화면 ----------
+    # ---------- 홈 ----------
     def build_home(self):
-        grid = QGridLayout()
-        grid.setSpacing(18)
-        tiles = [("1", "쿠키작업", self.open_cookie),
-                 ("2", "캐러셀 만들기", lambda: self.go(self.make)),
-                 ("3", "계정 결 잡기", lambda: self.go(self.settings_pg)),
-                 ("4", "꿀팁 정보 캐러셀", self.open_tips),
-                 ("5", "요즘 화제 이슈", self.open_issue),
-                 ("6", "인스타 자동 올리기", lambda: self.go(self.settings_pg)),
-                 ("7", "소재 폭 넓히기", self.open_widen),
-                 ("8", "매일 자동으로", self.open_cookie),
-                 ("9", "9칸 카드뉴스", lambda: self.go(self.grid9_pg))]
-        for i, (no, name, fn) in enumerate(tiles):
-            b = QPushButton(f"{no}.  {name}\n▶ 지금 사용 가능")
-            b.setObjectName("tile")
-            b.setStyleSheet(f"QPushButton{{border:3px solid {G};background:#F0FDF4;}}")
-            b.clicked.connect(lambda _=False, f=fn: f())
-            grid.addWidget(b, i // 4, i % 4)
-        return page(label("무엇을 할까요?", "h1"), label("하고 싶은 일을 크게 한 번 누르세요.", "sub"), grid)
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hv = QHBoxLayout(hero)
+        hv.setContentsMargins(30, 26, 30, 26)
+        ht = QVBoxLayout()
+        t1 = label("오늘도 연금처럼 꾸준히 💰", wrap=False)
+        t1.setStyleSheet("font-size:26px;font-weight:900;")
+        t2 = label("캐러셀 만들기부터 계정 키우기, 업로드까지 여기서 한 번에 할 수 있어요.")
+        t2.setStyleSheet("font-size:16px;")
+        ht.addWidget(t1)
+        ht.addWidget(t2)
+        hv.addLayout(ht, 1)
+        go = QPushButton("✨ 캐러셀 만들러 가기")
+        go.setStyleSheet("QPushButton{background:white;color:#5B21B6;border:none;border-radius:12px;padding:12px 18px;font-weight:800;}")
+        go.clicked.connect(lambda: self.nav_to("make"))
+        hv.addWidget(go)
+        self.stat_labels = {}
+        stats = QHBoxLayout()
+        stats.setSpacing(14)
+        for key, icon, name in (("ai", "🤖", "AI 연동"), ("kit", "🧰", "볼케이노킷"), ("phones", "📱", "등록된 폰"),
+                                ("made", "🖼", "만든 캐러셀")):
+            f = QFrame()
+            f.setObjectName("stat")
+            g = QHBoxLayout(f)
+            g.setContentsMargins(18, 14, 18, 14)
+            ic = label(icon, wrap=False)
+            ic.setStyleSheet("font-size:26px;")
+            g.addWidget(ic)
+            col = QVBoxLayout()
+            col.addWidget(label(name, "small"))
+            val = label("…", "h2")
+            col.addWidget(val)
+            g.addLayout(col, 1)
+            self.stat_labels[key] = val
+            stats.addWidget(f, 1)
+        self.check_box = QVBoxLayout()
+        self.check_box.setSpacing(8)
+        self.recent_grid = QGridLayout()
+        self.recent_grid.setSpacing(10)
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        cols.addWidget(card(label("시작하기 체크리스트", "h2"), label("위에서부터 하나씩 하면 돼요. 끝난 일은 «완료»로 바뀌어요.", "small"),
+                            self.check_box), 1)
+        cols.addWidget(card(label("최근 만든 캐러셀", "h2"), self.recent_grid), 1)
+        return page(hero, stats, cols)
+
+    def refresh_home(self):
+        ai_ok, _ = ai.status()
+        kit_ok, _ = kit.ready()
+        try:
+            phones = [d for d in phone.devices() if d.state == "device"] if phone.adb_path() else []
+        except phone.PhoneError:
+            phones = []
+        made = sorted((p for p in pipeline.OUT.glob("*/검사결과.json")), key=lambda p: p.stat().st_mtime, reverse=True)
+        self.stat_labels["ai"].setText("연동됨" if ai_ok else "연동 필요")
+        self.stat_labels["kit"].setText("연결됨" if kit_ok else "꺼져 있음")
+        self.stat_labels["phones"].setText(f"{len(phones)}대")
+        self.stat_labels["made"].setText(f"{len(made)}편")
+        steps = [("필요한 도구 확인 (볼케이노킷)", kit_ok, "settings"), ("AI 연동 (클로드 코드)", ai_ok, "settings"),
+                 ("첫 캐러셀 만들기", bool(made), "make"), ("폰 연결하고 등록하기", bool(phones), "phone"),
+                 ("쿠키작업 2분 시험해 보기", bool(self.s.get("cookie_tested")), "cookie")]
+        while self.check_box.count():
+            w = self.check_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for i, (name, ok, key) in enumerate(steps, 1):
+            b = QPushButton(("✅  " if ok else f"{i}.  ") + name + ("   완료" if ok else "   하러 가기 →"))
+            b.setObjectName("pick")
+            b.setStyleSheet("QPushButton{background:#ECFDF3;border:1px solid #BBF7D0;color:#166534;}" if ok else "")
+            b.clicked.connect(lambda _=False, k=key: self.nav_to(k))
+            self.check_box.addWidget(b)
+        if all(ok for _, ok, _ in steps):
+            done = QPushButton("🎉 준비가 다 됐습니다! — 🚀 원클릭으로 시작하기")
+            done.setObjectName("big")
+            done.clicked.connect(self.open_oneclick)
+            self.check_box.addWidget(done)
+        while self.recent_grid.count():
+            w = self.recent_grid.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for i, m in enumerate(made[:6]):
+            thumb = next(iter(sorted(m.parent.glob("01_*.jpg"))), None)
+            if not thumb:
+                continue
+            b = QPushButton()
+            b.setFixedSize(132, 165)
+            b.setStyleSheet(f"QPushButton{{border:none;border-image:url('{thumb.as_posix()}') 0 0 0 0 stretch stretch;border-radius:10px;}}")
+            b.setToolTip(m.parent.name)
+            b.clicked.connect(lambda _=False, f=m.parent: self.show_result(f))
+            self.recent_grid.addWidget(b, i // 3, i % 3)
+        if not made:
+            self.recent_grid.addWidget(label("아직 만든 캐러셀이 없어요.", "sub"), 0, 0)
 
     # ---------- 만들기 ----------
+    def style_cfg(self) -> dict:
+        st = self.s.setdefault("style", {})
+        for k, v in dict(render.DEFAULT_STYLE, slides=0, count=1).items():
+            st.setdefault(k, v)
+        return st
+
     def build_make(self):
-        self.rec_box = QVBoxLayout()
-        self.rec_box.setSpacing(10)
-        self.rec_cache: dict[str, list] = {}
-        self.rec_page = 0
-        self.rec_key = "yt"
-        self.rec_title = label("오늘의 추천 소재", "h2")
-        self.rec_msg = label("탭을 고르면 그 분야에서 요즘 잘 터진 소재를 찾아 드려요.", "sub")
-        self.rec_tabs_grid = QGridLayout()
-        self.rec_tabs_grid.setSpacing(8)
-        self.rec_tab_btns = {}
-        self.build_rec_tabs()
-        tabs_w = QWidget()
-        tabs_w.setObjectName("plain")
-        tabs_w.setLayout(self.rec_tabs_grid)
-        top = QHBoxLayout()
-        top.addWidget(self.rec_title)
-        top.addStretch(1)
-        edit_btn = QPushButton("✏ 소재 고치기·추가")
-        edit_btn.setObjectName("soft")
-        edit_btn.clicked.connect(self.edit_rec_tabs)
-        top.addWidget(edit_btn)
-        self.rec_btn = QPushButton("↻ 추천 받기")
-        self.rec_btn.clicked.connect(self.load_recs)
-        top.addWidget(self.rec_btn)
-        rec_card = card(top, tabs_w, self.rec_msg, self.rec_box)
+        st = self.style_cfg()
+        # 왼쪽: 무엇을 만들까요?
         self.link = QLineEdit()
-        self.link.setPlaceholderText("여기에 유튜브 링크를 붙여 넣으세요")
+        self.link.setPlaceholderText("유튜브 쇼츠·영상 주소 / 뉴스 기사 주소 / 커뮤니티 글 주소 / 이슈 낱말")
         self.account = QLineEdit(self.s["account"])
-        link_card = card(label("직접 고른 유튜브 링크 (추천을 누르면 자동으로 채워져요)", "h2"), self.link,
-                         label("내 계정 이름", "h2"), self.account)
-        self.start = QPushButton("▶  캐러셀 만들기 시작")
+        self.mk_count = QComboBox()
+        for n in range(1, 21):
+            self.mk_count.addItem(f"{n}편", n)
+        self.mk_count.setCurrentIndex(max(0, int(st.get("count") or 1) - 1))
+        self.mk_slides = QComboBox()
+        self.mk_slides.addItem("내용에 맞게 (5~10장)", 0)
+        for n in range(5, 11):
+            self.mk_slides.addItem(f"{n}장 (표지 포함)", n)
+        self.mk_slides.setCurrentIndex(max(0, self.mk_slides.findData(int(st.get("slides") or 0))))
+        self.face_big_btns = self.seg_row([("avoid", "피하기"), ("ok", "써도 됨")], st["face_big"], "face_big")
+        self.face_hide_btns = self.seg_row([("none", "안 함"), ("mosaic", "모자이크"), ("blur", "흐림")], st["face_hide"], "face_hide")
+        self.start = QPushButton("▶  만들기 시작")
         self.start.setObjectName("big")
         self.start.clicked.connect(self.begin)
-        self.pick_tab("yt", fetch=False)
+        comm = QPushButton("🔥 요즘 이슈 + 커뮤니티에서 고르기")
+        comm.setObjectName("soft")
+        comm.clicked.connect(lambda: self.nav_to("auto"))
+        left = card(label("무엇을 만들까요?", "h2"),
+                    label("쓰고 싶은 소재를 직접 넣으세요. 비워 두면 «자동제작»에서 정한 조건으로 AI가 소재를 찾아요.", "small"),
+                    self.link, comm,
+                    self.pair_row("몇 편 만들까요?", self.mk_count, "몇 장으로?", self.mk_slides),
+                    label("내 채널 이름 (이름표)", "h3"), self.account,
+                    label("사진 속 사람 얼굴  (누르면 바로 저장돼요)", "h2"),
+                    self.pair_row("얼굴 큰 장면", self.face_big_btns[0], "얼굴 가리기", self.face_hide_btns[0]),
+                    label("· 글과 상관없는 사람 얼굴이 크게 나온 장면은 고르지 않아요.\n"
+                          "· 모자이크·흐림은 사진에 나온 얼굴을 찾아서 전부 가려요. 옆얼굴·아주 작은 얼굴은 놓칠 수 있으니 올리기 전에 꼭 확인하세요.\n"
+                          "· 다음에 만드는 캐러셀부터 적용돼요.", "small"),
+                    self.start)
+
+        # 오른쪽: 디자인 고르기
+        self.dz_dir = pipeline.DATA / "미리보기"
+        self.dz_tiles = {}
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, (key, name) in enumerate(render.DESIGNS.items()):
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setFixedSize(118, 172)
+            b.setToolTip(render.DESIGN_HELP[key])
+            b.clicked.connect(lambda _=False, k=key: self.set_style("design", k))
+            self.dz_tiles[key] = b
+            grid.addWidget(b, i // 5, i % 5)
+        grid_w = QWidget()
+        grid_w.setObjectName("plain")
+        grid_w.setLayout(grid)
+        self.pv_cover, self.pv_body = QLabel(), QLabel()
+        pv = QHBoxLayout()
+        for lab, cap in ((self.pv_cover, "표지(첫 장)"), (self.pv_body, "내용 장")):
+            col = QVBoxLayout()
+            lab.setFixedSize(216, 270)
+            col.addWidget(lab)
+            c = label(cap, "small")
+            c.setAlignment(Qt.AlignCenter)
+            col.addWidget(c)
+            pv.addLayout(col)
+        pv.addStretch(1)
+        self.dz_font = QComboBox()
+        self.dz_font.addItem("이 디자인의 기본 글꼴", "")
+        for f, n in render.FONTS.items():
+            self.dz_font.addItem(n, f)
+        self.dz_font.setCurrentIndex(max(0, self.dz_font.findData(st.get("font", ""))))
+        self.dz_font.currentIndexChanged.connect(lambda _: self.set_style("font", self.dz_font.currentData()))
+        self.acc_row = self.swatches(list(render.ACCENTS.values()), "accent")
+        self.bg_row = self.swatches([""] + [v for v in render.BGS.values() if v], "bg")
+        self.stroke_btns = self.seg_row([("none", "없음"), ("thin", "얇게"), ("thick", "굵게")], st["stroke"], "stroke")
+        self.dz_channel = QLineEdit(st.get("channel", ""))
+        self.dz_channel.setPlaceholderText("비우면 안 넣어요")
+        self.dz_channel.editingFinished.connect(lambda: self.set_style("channel", self.dz_channel.text().strip()))
+        self.dz_swipe = QLineEdit(st.get("swipe", ""))
+        self.dz_swipe.setPlaceholderText("비우면 안 넣어요")
+        self.dz_swipe.editingFinished.connect(lambda: self.set_style("swipe", self.dz_swipe.text().strip()))
+        self.dz_help = label("", "small")
+        right = card(label("🎨 디자인 고르기  10가지 · 누르면 바로 바뀌어요", "h2"), grid_w, pv,
+                     label("글꼴 (전부 상업용 무료 글꼴)", "h3"), self.dz_font,
+                     label("강조색", "h3"), self.acc_row, label("바탕색", "h3"), self.bg_row,
+                     label("글자 테두리 (흰 글자가 사진에 묻혀 안 읽힐 때)", "h3"), self.stroke_btns[0],
+                     self.pair_row("표지에 넣을 채널 이름 (비우면 안 넣어요)", self.dz_channel,
+                                   "표지 넘겨보기 문구 (비우면 안 넣어요)", self.dz_swipe),
+                     self.dz_help)
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        cols.addWidget(left, 5)
+        cols.addWidget(right, 6)
+        cols_w = QWidget()
+        cols_w.setObjectName("plain")
+        cols_w.setLayout(cols)
+        QTimer.singleShot(200, self.refresh_design)
         return page(label("캐러셀 만들기", "h1"),
-                    label("조회수 높은 뉴스 영상의 내용으로 새 캐러셀(썸네일 포함 5~10장, 내용에 맞게)을 만들어요.", "sub"),
-                    rec_card, link_card, self.start,
-                    label("버튼을 누르면 끝날 때까지 기다리기만 하면 됩니다 (보통 15~30분).", "sub"))
+                    label("소재를 넣고 디자인을 고른 뒤 «만들기 시작»을 누르세요. 한 편에 보통 15~30분 걸려요.", "sub"), cols_w)
 
-    def rec_fn(self, key):
-        topic = self.s.get("topic", "")
-        if key == "yt":
-            return lambda: recommend.recommend(topic)
-        if key.startswith("yt:"):
-            return lambda q=key[3:]: recommend.recommend(q, by_views=False)
-        name = key[3:]
-        words = dict(self.rec_tabs()).get(name) or [w.strip() for w in topic.split(",") if w.strip()] or [topic]
-        return lambda: recommend.insta_hot(words)
+    def pair_row(self, a_lab, a, b_lab, b):
+        g = QGridLayout()
+        g.addWidget(label(a_lab, "h3"), 0, 0)
+        g.addWidget(label(b_lab, "h3"), 0, 1)
+        g.addWidget(a, 1, 0)
+        g.addWidget(b, 1, 1)
+        w = QWidget()
+        w.setObjectName("plain")
+        w.setLayout(g)
+        return w
 
-    def rec_tabs(self) -> list:
-        """추천 소재 탭 목록 [(이름, [검색어…])]. 사용자가 고친 게 있으면 그것을 쓴다."""
-        saved = self.s.get("rec_tabs")
-        if saved:
-            return [(n, list(w)) for n, w in saved]
-        return [(n, list(w)) for n, w in recommend.INSTA_TABS]
-
-    def build_rec_tabs(self):
-        for b in self.rec_tab_btns.values():
-            self.rec_tabs_grid.removeWidget(b)
-            b.setParent(None)
-            b.deleteLater()
-        self.rec_tab_btns = {}
-        items = [("yt", "📺 유튜브 인기 뉴스"), ("ig:내주제", "🔥 인스타 · 내 주제")] + \
-                [(f"ig:{n}", f"🔥 {n}") for n, _ in self.rec_tabs()]
-        for i, (key, text) in enumerate(items):
-            b = QPushButton(text)
+    def seg_row(self, items, cur, key):
+        w = QWidget()
+        w.setObjectName("plain")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        btns = {}
+        for k, t in items:
+            b = QPushButton(t)
             b.setObjectName("seg")
             b.setCheckable(True)
-            b.clicked.connect(lambda _=False, k=key: self.pick_tab(k))
-            self.rec_tab_btns[key] = b
-            self.rec_tabs_grid.addWidget(b, i // 4, i % 4)
+            b.setChecked(k == cur)
+            b.clicked.connect(lambda _=False, kk=k: self.set_style(key, kk))
+            btns[k] = b
+            h.addWidget(b)
+        return w, btns
 
-    def edit_rec_tabs(self):
-        """추천 소재를 직접 고치거나 새로 넣는 창. 한 줄에 «이름: 검색어1, 검색어2»."""
-        dlg = QDialog(self)
-        dlg.setWindowTitle("오늘의 추천 소재 고치기")
-        dlg.resize(720, 560)
-        v = QVBoxLayout(dlg)
-        v.addWidget(label("한 줄에 소재 하나씩 적어 주세요.", "h2"))
-        v.addWidget(label("모양:  소재 이름: 찾을 말1, 찾을 말2\n예)  다이어트: 다이어트꿀팁, 살빼기\n"
-                          "줄을 지우면 그 소재가 빠지고, 새 줄을 쓰면 새 소재가 생겨요.", "sub"))
-        ed = QPlainTextEdit("\n".join(f"{n}: {', '.join(w)}" for n, w in self.rec_tabs()))
-        ed.setStyleSheet("font-size:18px;")
-        v.addWidget(ed, 1)
-        row = QHBoxLayout()
-        reset = QPushButton("처음 소재로 되돌리기")
-        reset.setObjectName("soft")
-        reset.clicked.connect(lambda: ed.setPlainText(
-            "\n".join(f"{n}: {', '.join(w)}" for n, w in recommend.INSTA_TABS)))
-        cancel = QPushButton("닫기")
-        cancel.clicked.connect(dlg.reject)
-        ok = QPushButton("저장")
-        ok.setObjectName("big")
-        ok.clicked.connect(dlg.accept)
-        row.addWidget(reset)
-        row.addStretch(1)
-        row.addWidget(cancel)
-        row.addWidget(ok)
-        v.addLayout(row)
-        if dlg.exec() != QDialog.Accepted:
-            return
-        tabs = parse_rec_tabs(ed.toPlainText())
-        if not tabs:
-            QMessageBox.information(self, "소재", "소재가 하나도 없어요. 한 줄 이상 적어 주세요.")
-            return
-        self.s["rec_tabs"] = tabs
+    def swatches(self, colors, key):
+        w = QWidget()
+        w.setObjectName("plain")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        for c in colors:
+            b = QPushButton("기본" if not c else "")
+            b.setFixedSize(64 if not c else 44, 44)
+            b.setProperty("val", c)
+            b.setStyleSheet(f"QPushButton{{background:{c or 'white'};border:2px solid #D5D8E1;border-radius:10px;padding:0;font-size:14px;}}")
+            b.clicked.connect(lambda _=False, v=c: self.set_style(key, v))
+            h.addWidget(b)
+        plus = QPushButton("+")
+        plus.setFixedSize(44, 44)
+        plus.clicked.connect(lambda: self.pick_color(key))
+        h.addWidget(plus)
+        h.addStretch(1)
+        return w
+
+    def pick_color(self, key):
+        from PySide6.QtWidgets import QColorDialog
+        c = QColorDialog.getColor(parent=self)
+        if c.isValid():
+            self.set_style(key, c.name())
+
+    def set_style(self, key, val):
+        st = self.style_cfg()
+        st[key] = val
         save_settings(self.s)
-        self.rec_cache = {k: v for k, v in self.rec_cache.items() if not k.startswith("ig:")}
-        self.build_rec_tabs()
-        self.pick_tab(self.rec_key if self.rec_key in self.rec_tab_btns else "yt", fetch=False)
-        self.rec_msg.setText(f"추천 소재 {len(tabs)}개를 저장했어요. 탭을 누르면 그 소재로 찾아 드려요.")
-
-    # ---------- 9번: 9칸 카드뉴스 (한 장) ----------
-    def build_grid9(self):
-        self.g9_ref = QLabel()
-        self.g9_ref.setAlignment(Qt.AlignCenter)
-        self.g9_ref_txt = label("", "sub")
-        pick = QPushButton("🖼 레퍼런스 그림 고르기")
-        pick.clicked.connect(self.g9_pick_ref)
-        clear = QPushButton("레퍼런스 빼기")
-        clear.setObjectName("soft")
-        clear.clicked.connect(lambda: self.g9_set_ref(""))
-        row = QHBoxLayout()
-        row.addWidget(pick, 2)
-        row.addWidget(clear, 1)
-        self.g9_kind = QComboBox()
-        for k, lay in grid9.LAYOUTS.items():
-            self.g9_kind.addItem(lay["name"] + "  " + grid9.DESCS[k], k)
-        self.g9_kind.setCurrentIndex(max(0, self.g9_kind.findData(self.s.get("grid9_kind", "grid9"))))
-        self.g9_kind.currentIndexChanged.connect(self.g9_kind_changed)
-        self.g9_topic = QLineEdit()
-        self.g9_topic.setPlaceholderText("예) 나이 들수록 진짜 귀해지는 사람들")
-        self.g9_sug_btn = QPushButton("💡 주제 추천 받기")
-        self.g9_sug_btn.clicked.connect(self.g9_suggest)
-        self.g9_sug_box = QGridLayout()
-        self.g9_sug_box.setSpacing(8)
-        sug_w = QWidget()
-        sug_w.setObjectName("plain")
-        sug_w.setLayout(self.g9_sug_box)
-        self.g9_go = QPushButton()
-        self.g9_go.setObjectName("big")
-        self.g9_go.clicked.connect(self.g9_make)
-        self.g9_msg = label("", "sub")
-        self.g9_out = QLabel()
-        self.g9_out.setAlignment(Qt.AlignCenter)
-        self.g9_open = QPushButton("폴더 열기")
-        self.g9_open.clicked.connect(lambda: open_folder(self.g9_folder))
-        self.g9_open.hide()
-        self.g9_set_ref(self.s.get("grid9_ref", ""))
-        self.g9_kind_changed()
-        return page(label("9칸 카드뉴스", "h1"),
-                    label("한 장 안에 칸마다 짧은 말 + 같은 캐릭터 그림. 그림은 클로드가 그려요.", "sub"),
-                    card(label("모양", "h2"),
-                         label("9칸(3×3 번호) · 2×4 공감 체크리스트(몇 개 해당?) · 3×2 번호 고르기(몇 번 골라?) 중에서 고르세요.", "sub"),
-                         self.g9_kind),
-                    card(label("① 레퍼런스 그림 (선택)", "h2"),
-                         label("따라 하고 싶은 카드뉴스 그림을 고르면 그 그림체·색을 맞춰 만들어요. 안 고르면 기본 웹툰 그림체예요.", "sub"),
-                         row, self.g9_ref_txt, self.g9_ref),
-                    card(label("② 주제", "h2"), label("직접 쓰거나, 추천을 받아 하나를 누르세요.", "sub"),
-                         self.g9_topic, self.g9_sug_btn, sug_w),
-                    self.g9_go, self.g9_msg, self.g9_out, self.g9_open)
-
-    def g9_kind_changed(self, *_):
-        k = self.g9_kind.currentData()
-        self.s["grid9_kind"] = k
-        save_settings(self.s)
-        self.g9_go.setText("▶  " + grid9.LAYOUTS[k]["name"] + " 만들기")
-        self.g9_topic.setPlaceholderText({"grid9": "예) 나이 들수록 진짜 귀해지는 사람들", "check8": "예) 집순이 공감되면 몇 개?",
-                                          "pick6": "예) 무인도에 딱 하나 가져간다면?"}[k])
-
-    def g9_set_ref(self, path):
-        self.s["grid9_ref"] = path
-        save_settings(self.s)
-        if path and Path(path).is_file():
-            self.g9_ref.setPixmap(QPixmap(path).scaledToHeight(240, Qt.SmoothTransformation))
-            self.g9_ref_txt.setText("고른 그림: " + Path(path).name)
-        else:
-            self.g9_ref.clear()
-            self.g9_ref_txt.setText("고른 레퍼런스 없음 (기본 그림체)")
-
-    def g9_pick_ref(self):
-        f, _ = QFileDialog.getOpenFileName(self, "레퍼런스 그림 고르기", str(Path.home() / "Desktop"),
-                                           "그림 (*.png *.jpg *.jpeg *.webp)")
-        if f:
-            self.g9_set_ref(f)
-
-    def g9_run(self, fn, done):
-        if getattr(self, "g9_thread", None):
+        btns = {"face_big": self.face_big_btns[1], "face_hide": self.face_hide_btns[1], "stroke": self.stroke_btns[1]}.get(key)
+        if btns:
+            for k, b in btns.items():
+                b.setChecked(k == val)
+        if key in ("face_big", "face_hide"):
             return
-        self.g9_thread = QThread()
-        self.g9_worker = FnWorker(fn)
-        self.g9_worker.moveToThread(self.g9_thread)
-        self.g9_thread.started.connect(self.g9_worker.run)
-        self.g9_worker.log.connect(self.g9_msg.setText)
+        self.refresh_design(tiles=key in ("accent", "bg"))
 
-        def fin(res, err):
-            self.g9_thread.quit()
-            self.g9_thread.wait()
-            self.g9_thread = None
-            done(res, err)
-        self.g9_worker.done.connect(fin)
-        self.g9_thread.start()
-
-    def g9_suggest(self):
-        self.g9_sug_btn.setEnabled(False)
-        self.g9_msg.setText("주제 추천을 받는 중… (20~40초)")
-        topic = self.s.get("topic", "")
-
-        def done(rows, err):
-            self.g9_sug_btn.setEnabled(True)
-            while self.g9_sug_box.count():
-                w = self.g9_sug_box.takeAt(0).widget()
-                if w:
-                    w.deleteLater()
-            if err or not rows:
-                self.g9_msg.setText("추천을 못 받았어요: " + (err or "결과 없음"))
-                return
-            self.g9_msg.setText("마음에 드는 주제를 누르면 위 칸에 들어가요. 고친 뒤 만들어도 돼요.")
-            for i, t in enumerate(rows):
-                b = QPushButton(t)
-                b.setObjectName("seg")
-                b.clicked.connect(lambda _=False, t=t: self.g9_topic.setText(t))
-                self.g9_sug_box.addWidget(b, i // 2, i % 2)
-        kind = self.g9_kind.currentData()
-        self.g9_run(lambda say: grid9.suggest_topics(topic, kind), done)
-
-    def g9_make(self):
-        topic = self.g9_topic.text().strip()
-        if not topic:
-            QMessageBox.information(self, "주제", "주제를 쓰거나 «주제 추천 받기»에서 하나를 골라 주세요.")
+    def refresh_design(self, tiles=True):
+        st = self.style_cfg()
+        try:
+            if tiles or not getattr(self, "dz_tiles_ready", False):
+                for k, path in preview.tiles(st, self.dz_dir).items():
+                    b = self.dz_tiles[k]
+                    b.setIcon(QIcon(str(path)))
+                    b.setIconSize(QSize(104, 130))
+                self.dz_tiles_ready = True
+            pa, pb = preview.draw(st, self.dz_dir, st.get("channel") or self.s.get("account", ""))
+        except Exception as exc:  # 미리보기 실패는 만들기를 막지 않는다
+            self.dz_help.setText("미리보기를 그리지 못했어요: " + str(exc))
             return
-        ref = self.s.get("grid9_ref") or ""
-        ref_p = Path(ref) if ref else None
-        acc, acc_topic = self.s.get("account", ""), self.s.get("topic", "")
-        kind = self.g9_kind.currentData()
-        self.g9_go.setEnabled(False)
-        self.g9_open.hide()
-        self.g9_out.clear()
+        for k, b in self.dz_tiles.items():
+            b.setChecked(k == st["design"])
+            b.setStyleSheet(f"QPushButton{{padding:4px;font-size:14px;}} QPushButton:checked{{border:3px solid {G};background:#F3EEFF;}}")
+        self.pv_cover.setPixmap(QPixmap(str(pa)).scaled(216, 270, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.pv_body.setPixmap(QPixmap(str(pb)).scaled(216, 270, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        for row, key in ((self.acc_row, "accent"), (self.bg_row, "bg")):
+            for b in row.findChildren(QPushButton):
+                v = b.property("val")
+                if v is None:
+                    continue
+                sel = (v or "") == (st.get(key) or "")
+                b.setStyleSheet(f"QPushButton{{background:{v or 'white'};border:{3 if sel else 2}px solid {G if sel else '#D5D8E1'};"
+                                "border-radius:10px;padding:0;font-size:14px;}")
+        self.dz_help.setText(f"지금 고른 디자인: {render.DESIGNS[st['design']]} — {render.DESIGN_HELP[st['design']]}. "
+                             "다음에 만드는 캐러셀부터 이 모양으로 나와요 (이미 만든 건 안 바뀌어요).")
 
-        def done(out, err):
-            self.g9_go.setEnabled(True)
-            if err:
-                self.g9_msg.setText("❌ 못 만들었어요: " + err)
-                return
-            self.g9_folder = Path(out).parent
-            self.g9_msg.setText("✅ 다 만들었어요!  " + str(out))
-            self.g9_out.setPixmap(QPixmap(str(out)).scaledToWidth(560, Qt.SmoothTransformation))
-            self.g9_open.show()
-        self.g9_run(lambda say: grid9.make(topic, acc, acc_topic, ref_p, say, kind), done)
+    # ---------- 자동제작 ----------
+    def auto_cfg(self) -> dict:
+        a = self.s.setdefault("auto", {})
+        a.setdefault("mode", "topic")                  # topic: 주제로 유튜브 뉴스 · issue: 요즘 이슈 + 커뮤니티
+        a.setdefault("topics", self.s.get("topic", ""))
+        a.setdefault("min_views", 10000)
+        a.setdefault("months", 3)
+        a.setdefault("max_len", 15)
+        a.setdefault("exclude", "")
+        a.setdefault("sites", list(community.SITES))
+        a.setdefault("per_site", 8)
+        return a
 
-    # ---------- 3~8번 메뉴 바로가기 ----------
-    def open_tips(self):
-        self.tips_pg.refresh_from_settings()
-        self.go(self.tips_pg)
+    def build_auto(self):
+        a = self.auto_cfg()
+        self.au_mode = self.seg_row2([("topic", "📺 주제로 찾기 (유튜브 뉴스)"), ("issue", "🔥 요즘 이슈 + 커뮤니티")], a["mode"],
+                                     lambda k: self.au_set_mode(k))
+        self.au_topics = QLineEdit(a["topics"])
+        self.au_topics.setPlaceholderText("예: 생활 정보, 보이스피싱, 건강 (쉼표로 여러 개 · 편마다 돌아가며 써요)")
+        self.au_views = QLineEdit(str(a["min_views"]))
+        self.au_months = QLineEdit(str(a["months"]))
+        self.au_len = QLineEdit(str(a["max_len"]))
+        self.au_ex = QLineEdit(a["exclude"])
+        self.au_ex.setPlaceholderText("이 낱말이 들어간 소재는 빼요 (쉼표로)")
+        self.topic_box = card(label("① 어떤 소재를 찾을까요?", "h2"), self.au_topics,
+                              label("② 찾아올 영상 조건  (링크를 직접 넣어 만드는 편에는 적용하지 않아요)", "h2"),
+                              self.pair_row("최소 조회수", self.au_views, "최근 몇 개월 안", self.au_months),
+                              self.pair_row("영상 최대 길이(분)", self.au_len, "빼고 싶은 낱말", self.au_ex))
+        # 커뮤니티
+        self.au_site_chk = {}
+        sg = QGridLayout()
+        for i, name in enumerate(community.SITES):
+            c = QCheckBox(name)
+            c.setChecked(name in a["sites"])
+            self.au_site_chk[name] = c
+            sg.addWidget(c, i // 5, i % 5)
+        sg_w = QWidget()
+        sg_w.setObjectName("plain")
+        sg_w.setLayout(sg)
+        self.au_list = QVBoxLayout()
+        self.au_list.setSpacing(6)
+        self.au_msg = label("«인기글 불러오기»를 누르면 지금 커뮤니티에서 뜨는 글을 모아 와요 (볼케이노킷 크롬 사용, 1~2분).", "small")
+        load = QPushButton("↻ 인기글 불러오기")
+        load.clicked.connect(self.au_load_issue)
+        self.issue_box = card(label("국내 커뮤니티 인기글", "h2"),
+                              label("커뮤니티 글은 사실이 아닐 수 있어서, 만들 때 같은 소식을 다룬 기사로 한 번 더 확인해요.", "small"),
+                              sg_w, load, self.au_msg, self.au_list)
+        # 만드는 모양 · 이대로 만들기
+        save = QPushButton("저장")
+        save.clicked.connect(self.au_save)
+        go = QPushButton("⚡ 이대로 만들기")
+        go.setObjectName("big")
+        go.clicked.connect(self.au_go)
+        bottom = card(label("③ 만드는 모양", "h2"),
+                      label("디자인·장수·얼굴 처리는 «캐러셀 만들기» 화면에서 고른 그대로 써요. 링크를 넣어 만들 때도 똑같이 적용돼요.", "small"),
+                      label("④ 이대로 만들기", "h2"),
+                      label("«캐러셀 만들기»에서 고른 편수만큼, 안 쓴 소재를 골라 차례로 만들어요.", "small"), save, go)
+        self.au_set_mode(a["mode"], save=False)
+        return page(label("⚡ 자동제작", "h1"), label("AI가 소재를 알아서 찾아 만들어요. 찾는 방법을 고르세요.", "sub"),
+                    self.au_mode[0], self.topic_box, self.issue_box, bottom)
 
-    def save_tips_settings(self, s):
-        self.s = s
-        save_settings(s)
-
-    def start_from_tips(self, url, account, topic):
-        self.link.setText(url)
-        self.account.setText(account)
-        self.begin()
-
-    def open_issue(self):
-        self.go(self.make)
-        names = [n for n, _ in self.rec_tabs()]
-        key = next((f"ig:{n}" for n in names if "이슈" in n), "yt")
-        self.pick_tab(key)
-
-    def open_widen(self):
-        self.go(self.make)
-        self.edit_rec_tabs()
-
-    def pick_tab(self, key, fetch=True):
-        for k, b in self.rec_tab_btns.items():
-            b.setChecked(k == key)
-        self.rec_key, self.rec_page = key, 0
-        if key in self.rec_cache:
-            return self.show_recs()
-        self.clear_recs()
-        if key == "yt":
-            self.rec_msg.setText(f"«{self.s.get('topic', '')}» 주제의 인기 뉴스 영상을 찾아 드려요. «추천 받기»를 누르세요.")
-        if fetch:
-            self.fetch_recs(key)
-
-    def fetch_recs(self, key):
-        if getattr(self, "rec_busy", False):
-            return
-        self.rec_busy = True
-        self.rec_btn.setEnabled(False)
-        name = "유튜브 인기 뉴스" if key == "yt" else (f"«{key[3:]}» 관련 유튜브 뉴스" if key.startswith("yt:")
-                                                      else f"인스타 «{key[3:]}» 요즘 터진 릴스")
-        self.rec_msg.setText(f"{name}를 찾는 중이에요… (10~30초)")
-        self.rt = QThread()
-        self.rw = RecWorker(key, self.rec_fn(key))
-        self.rw.moveToThread(self.rt)
-        self.rt.started.connect(self.rw.run)
-        self.rw.done.connect(self.got_recs)
-        self.rw.done.connect(self.rt.quit)
-        self.rt.start()
-
-    def load_recs(self):
-        rows = self.rec_cache.get(self.rec_key)
-        if rows and self.rec_page * 4 + 4 < len(rows):
-            self.rec_page += 1
-            return self.show_recs()
-        self.rec_cache.pop(self.rec_key, None)
-        self.rec_page = 0
-        self.fetch_recs(self.rec_key)
-
-    def got_recs(self, key, rows, err):
-        self.rec_busy = False
-        self.rec_btn.setEnabled(True)
-        if err:
-            if key == self.rec_key:
-                self.rec_msg.setText("추천을 못 받았어요: " + err)
-            return
-        self.rec_cache[key] = rows
-        if key == self.rec_key:
-            self.rec_page = 0
-            self.show_recs()
-
-    def clear_recs(self):
-        while self.rec_box.count():
-            w = self.rec_box.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
-
-    def show_recs(self):
-        self.clear_recs()
-        rows = self.rec_cache.get(self.rec_key, [])
-        chunk = rows[self.rec_page * 4:self.rec_page * 4 + 4]
-        more = len(rows) > self.rec_page * 4 + 4
-        self.rec_btn.setText("↻ 다른 소재 보기" if more else "↻ 새로 찾기")
-        insta = self.rec_key.startswith("ig:")
-        if not chunk:
-            self.rec_msg.setText("추천할 새 소재가 없어요. 다른 탭을 눌러 보세요.")
-        elif insta:
-            self.rec_msg.setText("인스타에서 요즘 잘 터진 릴스예요. 하나를 누르면 같은 내용의 유튜브 뉴스를 찾아 드려요.")
-        elif self.rec_key.startswith("yt:"):
-            self.rec_msg.setText(f"«{self.rec_key[3:]}» 관련 유튜브 뉴스예요. 하나를 누르면 아래 링크에 들어가요.")
-        else:
-            self.rec_msg.setText("아직 안 쓴 소재만 골랐어요. 하나를 누르세요.")
-        for i, r in enumerate(chunk, self.rec_page * 4 + 1):
-            if insta:
-                age = "" if r["age"] > 3000 else f" · {r['age']:.0f}일 전"
-                sub = f"{r['channel']} · 조회수 {r['views']:,}회" + (f" · 좋아요 {r['likes']:,}" if r["likes"] else "") + age
-            else:
-                sub = f"{r['channel']} · 조회수 {r['views']:,}회"
-            b = QPushButton(f"{i}.  {r['title'][:46]}\n     {sub}")
-            b.setObjectName("pick")
+    def seg_row2(self, items, cur, fn):
+        w = QWidget()
+        w.setObjectName("plain")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        btns = {}
+        for k, t in items:
+            b = QPushButton(t)
+            b.setObjectName("seg")
             b.setCheckable(True)
-            if insta:
-                b.clicked.connect(lambda _=False, r=r: self.from_insta(r))
-            else:
-                b.clicked.connect(lambda _=False, b=b, u=r["url"]: self.choose(b, u))
-            self.rec_box.addWidget(b)
+            b.setChecked(k == cur)
+            b.clicked.connect(lambda _=False, kk=k: fn(kk))
+            btns[k] = b
+            h.addWidget(b)
+        return w, btns
 
-    def from_insta(self, r):
-        q = recommend.topic_words(r["title"]) or recommend.topic_words(r["text"])
-        if not q:
-            QMessageBox.information(self, "소재", "이 릴스에서 검색어를 뽑지 못했어요. 다른 걸 골라 주세요.")
+    def au_set_mode(self, k, save=True):
+        for kk, b in self.au_mode[1].items():
+            b.setChecked(kk == k)
+        self.topic_box.setVisible(k == "topic")
+        self.issue_box.setVisible(k == "issue")
+        if save:
+            self.auto_cfg()["mode"] = k
+            save_settings(self.s)
+
+    def au_save(self, quiet=False):
+        a = self.auto_cfg()
+
+        def num(w, d):
+            try:
+                return max(0, int(float(w.text().replace(",", ""))))
+            except ValueError:
+                return d
+        a.update(topics=self.au_topics.text().strip(), min_views=num(self.au_views, 10000), months=num(self.au_months, 3),
+                 max_len=num(self.au_len, 15), exclude=self.au_ex.text().strip(),
+                 sites=[n for n, c in self.au_site_chk.items() if c.isChecked()])
+        save_settings(self.s)
+        if not quiet:
+            QMessageBox.information(self, "자동제작", "저장했어요.")
+
+    def au_load_issue(self):
+        self.au_save(quiet=True)
+        a = self.auto_cfg()
+        if getattr(self, "au_busy", False):
             return
-        key = "yt:" + q
-        for b in self.rec_tab_btns.values():
-            b.setChecked(False)
-        self.rec_key, self.rec_page = key, 0
-        self.clear_recs()
-        if key in self.rec_cache:
-            return self.show_recs()
-        self.fetch_recs(key)
+        self.au_busy = True
+        self.au_msg.setText("커뮤니티 인기글을 모으는 중… (1~2분)")
+        ex = [w.strip() for w in a["exclude"].split(",") if w.strip()]
+        self.au_th = QThread()
+        self.au_wk = FnWorker(lambda say: community.hot(a["sites"], a["per_site"], ex, say))
+        self.au_wk.moveToThread(self.au_th)
+        self.au_th.started.connect(self.au_wk.run)
+        self.au_wk.log.connect(self.au_msg.setText)
+        self.au_wk.done.connect(self.au_got_issue)
+        self.au_th.start()
 
-    def choose(self, btn, url):
-        for i in range(self.rec_box.count()):
-            w = self.rec_box.itemAt(i).widget()
-            if w is not btn:
-                w.setChecked(False)
-        btn.setChecked(True)
-        self.link.setText(url)
+    def au_got_issue(self, rows, err):
+        self.au_th.quit()
+        self.au_th.wait()
+        self.au_busy = False
+        while self.au_list.count():
+            w = self.au_list.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        if err:
+            self.au_msg.setText("❌ 못 불러왔어요: " + err)
+            return
+        rows = [r for r in rows if not pipeline.used_before(community.post_id(r["url"]), r["title"])]
+        self.au_rows = rows
+        self.au_msg.setText(f"{len(rows)}개를 모았어요. 만들 글을 누르면 바로 만들기 시작해요.")
+        for r in rows:
+            b = QPushButton(f"[{r['site']}]  {r['title'][:60]}")
+            b.setObjectName("pick")
+            b.clicked.connect(lambda _=False, u=r["url"]: self.begin(u, 1))
+            self.au_list.addWidget(b)
+
+    def au_go(self):
+        self.au_save(quiet=True)
+        a = self.auto_cfg()
+        if a["mode"] == "issue":
+            rows = getattr(self, "au_rows", [])
+            if not rows:
+                QMessageBox.information(self, "자동제작", "먼저 «인기글 불러오기»를 눌러 주세요.")
+                return
+            n = self.mk_count.currentData() or 1
+            self.mk_slides_sync()
+            self.mk_jobs_from(list(r["url"] for r in rows[:n]))
+            return
+        if not a["topics"]:
+            QMessageBox.information(self, "자동제작", "① 어떤 소재를 찾을지 적어 주세요.")
+            return
+        self.begin("")
+
+    def mk_slides_sync(self):
+        st = self.style_cfg()
+        st["slides"] = self.mk_slides.currentData() or 0
+        save_settings(self.s)
+
+    def mk_jobs_from(self, urls, after=None):
+        if getattr(self, "busy", False):
+            QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요.")
+            return
+        self.mk_jobs, self.mk_done, self.mk_fail, self.mk_after = list(urls), [], [], after
+        self.next_job()
 
     # ---------- 진행 ----------
     def build_progress(self):
@@ -724,13 +832,48 @@ class Main(QMainWindow):
         note = label("창을 닫지 마세요. 멈춘 것처럼 보여도 위의 «지난 시간» 시계가 움직이면 정상으로 일하는 중이에요.", "sub")
         return page(self.p_title, card(self.bar, self.p_msg, self.p_clock), card(steps), note)
 
-    def begin(self):
-        url = self.link.text().strip()
-        if not url:
-            QMessageBox.information(self, "링크 필요", "추천 소재를 하나 누르거나 유튜브 링크를 넣어 주세요.")
+    def begin(self, url: str | None = None, count: int | None = None, after=None):
+        """만들기 시작. url 이 비면 자동제작 조건(주제)으로 소재를 찾는다. count 편을 차례로 만든다."""
+        if getattr(self, "busy", False):
+            QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요. 끝난 뒤 다시 눌러 주세요.")
             return
+        st = self.style_cfg()
+        st["slides"] = self.mk_slides.currentData() or 0
+        st["count"] = self.mk_count.currentData() or 1
         self.s["account"] = self.account.text().strip() or self.s["account"]
         save_settings(self.s)
+        src = (url if url is not None else self.link.text()).strip()
+        if not src:
+            src = self.auto_topic()
+            if not src:
+                QMessageBox.information(self, "소재 필요", "소재를 넣거나, «자동제작»에서 찾을 소재(주제)를 먼저 정해 주세요.")
+                return
+        n = count or (1 if src.startswith("http") else st["count"])
+        self.mk_jobs = [src] * n
+        self.mk_done, self.mk_fail, self.mk_after = [], [], after
+        self.next_job()
+
+    def auto_topic(self) -> str:
+        a = self.s.get("auto", {})
+        words = [w.strip() for w in (a.get("topics") or self.s.get("topic", "")).split(",") if w.strip()]
+        if not words:
+            return ""
+        i = self.s.get("auto_i", 0) % len(words)
+        self.s["auto_i"] = i + 1
+        return words[i]
+
+    def next_job(self):
+        if not self.mk_jobs:
+            self.busy = False
+            self.timer.stop()
+            if self.mk_after:
+                self.mk_after(self.mk_done, self.mk_fail)
+            elif self.mk_done:
+                self.show_result(Path(self.mk_done[-1]))
+            return
+        src = self.mk_jobs.pop(0)
+        total = len(self.mk_done) + len(self.mk_fail) + len(self.mk_jobs) + 1
+        self.p_title.setText(f"캐러셀을 만들고 있어요 ({len(self.mk_done) + len(self.mk_fail) + 1}/{total}편)")
         self.busy = True
         self.bar.setValue(0)
         self.p_msg.setText("시작하는 중…")
@@ -739,7 +882,9 @@ class Main(QMainWindow):
         self.on_progress(0, 0, "시작하는 중…")
         self.stack.setCurrentWidget(self.run_pg)
         self.th = QThread()
-        self.wk = Worker(url, self.s["account"])
+        a = self.auto_cfg()
+        style = dict(self.style_cfg(), min_views=a["min_views"], months=a["months"], max_len=a["max_len"], exclude=a["exclude"])
+        self.wk = Worker(src, self.s["account"], style)
         self.wk.moveToThread(self.th)
         self.th.started.connect(self.wk.run)
         self.wk.progress.connect(self.on_progress)
@@ -772,16 +917,26 @@ class Main(QMainWindow):
                 l.setStyleSheet("font-size:24px;color:#6B7280;background:white;")
 
     def on_fail(self, msg):
+        self.mk_fail.append(msg)
+        self.log_event("만들기 실패: " + msg)
+        if self.mk_jobs or self.mk_after:
+            return QTimer.singleShot(500, self.next_job)
         self.busy = False
         self.timer.stop()
         QMessageBox.warning(self, "만들지 못했어요", "만들다가 멈췄어요.\n\n이유: " + msg)
-        self.stack.setCurrentWidget(self.make)
+        self.go(self.make)
 
     def on_done(self, folder):
-        self.busy = False
-        self.timer.stop()
+        self.mk_done.append(folder)
+        self.log_event("만들기 완료: " + Path(folder).name)
         self.on_progress(len(pipeline.STEPS), 100, "다 만들었어요!")
-        self.show_result(Path(folder))
+        QTimer.singleShot(500, self.next_job)
+
+    def log_event(self, msg):
+        LOG = pipeline.DATA / "기록.txt"
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
 
     # ---------- 결과 ----------
     def build_result(self):
@@ -795,15 +950,87 @@ class Main(QMainWindow):
         b1.setObjectName("big")
         b1.clicked.connect(lambda: open_folder(self.r_folder))
         b2 = QPushButton("새로 만들기")
-        b2.clicked.connect(lambda: (self.link.clear(), self.go(self.make)))
+        b2.clicked.connect(lambda: (self.link.clear(), self.nav_to("make")))
+        b3 = QPushButton("✏️ 표지 고치기")
+        b3.clicked.connect(lambda: self.edit_cover(self.r_folder))
         self.up_btn = QPushButton("📤 인스타에 올리기")
         self.up_btn.setObjectName("big")
         self.up_btn.clicked.connect(self.upload_now)
         btns.addWidget(self.up_btn, 2)
         btns.addWidget(b1, 2)
+        btns.addWidget(b3, 1)
         btns.addWidget(b2, 1)
         self.up_msg = label("", "sub")
         return page(self.r_banner, self.r_title, self.r_grid, btns, self.up_msg)
+
+    def edit_cover(self, folder: Path):
+        """표지 고치기 — 표지 글(줄마다)과 사진을 바꿔 첫 장만 다시 그린다."""
+        try:
+            info = pipeline.cover_info(folder)
+        except (OSError, KeyError, ValueError) as exc:
+            QMessageBox.warning(self, "표지 고치기", "이 캐러셀은 표지 정보를 읽을 수 없어요: " + str(exc))
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("✏️ 표지 고치기 (글 · 사진)")
+        dlg.resize(980, 760)
+        v = QHBoxLayout(dlg)
+        shot = QLabel()
+        shot.setFixedSize(400, 500)
+        cover_f = next(iter(sorted(folder.glob("01_*.jpg"))), None)
+
+        def show(path):
+            shot.setPixmap(QPixmap(str(path)).scaled(400, 500, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        if cover_f:
+            show(cover_f)
+        v.addWidget(shot)
+        col = QVBoxLayout()
+        text = QPlainTextEdit("\n".join(info["title_lines"]))
+        text.setFixedHeight(130)
+        col.addWidget(label("표지 글 (엔터로 줄을 나눠요 · 마지막 줄이 강조색)", "h3"))
+        col.addWidget(text)
+        state = {"photo": info["photo"]}
+        pics = QGridLayout()
+        pics.setSpacing(6)
+        for i, ph in enumerate(info["photos"][:12]):
+            b = QPushButton()
+            b.setFixedSize(120, 68)
+            b.setIcon(QIcon(ph))
+            b.setIconSize(QSize(116, 64))
+            b.setCheckable(True)
+            b.setChecked(ph == info["photo"])
+            b.clicked.connect(lambda _=False, x=ph: state.update(photo=x))
+            pics.addWidget(b, i // 4, i % 4)
+        col.addWidget(label("표지 사진 바꾸기 (이 캐러셀에 쓴 사진 중에서)", "h3"))
+        col.addLayout(pics)
+        mine = QPushButton("내 사진 고르기 (JPG·PNG·WEBP)")
+        mine.clicked.connect(lambda: state.update(photo=QFileDialog.getOpenFileName(dlg, "사진", "", "그림 (*.jpg *.jpeg *.png *.webp)")[0] or state["photo"]))
+        col.addWidget(mine)
+        msg = label("", "small")
+        col.addWidget(msg)
+        row = QHBoxLayout()
+        apply = QPushButton("미리 보고 저장")
+        apply.setObjectName("big")
+        close = QPushButton("닫기")
+        close.clicked.connect(dlg.accept)
+        row.addWidget(apply, 2)
+        row.addWidget(close, 1)
+        col.addStretch(1)
+        col.addLayout(row)
+        v.addLayout(col, 1)
+
+        def do():
+            lines = [l for l in text.toPlainText().splitlines() if l.strip()]
+            try:
+                out = pipeline.redraw_cover(folder, lines, lines[-1] if lines else "", state["photo"])
+            except (ValueError, render.LayoutError, OSError) as exc:
+                msg.setText("❌ " + str(exc))
+                return
+            show(out)
+            msg.setText("✅ 표지를 고쳐 저장했어요. 본문 장은 그대로예요.")
+            if self.stack.currentWidget() is self.result:
+                self.show_result(folder)
+        apply.clicked.connect(do)
+        dlg.exec()
 
     def upload_now(self):
         if getattr(self, "up_thread", None):

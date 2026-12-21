@@ -4,8 +4,19 @@ from __future__ import annotations
 from . import frames, kit, pipeline
 
 
-def recommend(topic: str, limit: int = 12, by_views: bool = True) -> list[dict]:
-    """by_views=False 면 검색 관련도 순서를 그대로 둔다(인스타 소재로 찾을 때)."""
+def age_days(published: str) -> float | None:
+    """«7 hours ago», «3 weeks ago», «Streamed 2 days ago» 같은 글을 날 수로."""
+    import re
+    m = re.search(r"(\d+)\s*(minute|hour|day|week|month|year)", published or "")
+    if not m:
+        return None
+    return int(m.group(1)) * {"minute": 1 / 1440, "hour": 1 / 24, "day": 1, "week": 7, "month": 30, "year": 365}[m.group(2)]
+
+
+def recommend(topic: str, limit: int = 12, by_views: bool = True, min_views: int = 0, max_len: int = 900,
+              months: int = 0, exclude: list[str] | tuple = ()) -> list[dict]:
+    """by_views=False 면 검색 관련도 순서를 그대로 둔다(인스타 소재로 찾을 때).
+    min_views·max_len(초)·months·exclude 는 자동제작 «찾아올 영상 조건»."""
     rows = []
     seen = set()
     for q in (topic + " 뉴스", topic):
@@ -13,8 +24,17 @@ def recommend(topic: str, limit: int = 12, by_views: bool = True) -> list[dict]:
             vid = (r.get("url") or "").rsplit("=", 1)[-1]
             if vid in seen or not frames.is_news(r):
                 continue
-            if not 60 <= (r.get("duration") or 0) <= 900:
+            if not 60 <= (r.get("duration") or 0) <= max_len:
                 continue
+            if int(r.get("views") or 0) < min_views:
+                continue
+            age = age_days(r.get("published", ""))
+            if months and age is not None and age > months * 30:
+                continue
+            if any(w and w in (r.get("title") or "") for w in exclude):
+                continue
+            if len(__import__("re").findall(r"[가-힣]", r.get("title") or "")) < 5:
+                continue                      # 한국어 영상만
             if pipeline.used_before(vid):
                 continue
             seen.add(vid)

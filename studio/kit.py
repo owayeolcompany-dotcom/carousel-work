@@ -62,7 +62,7 @@ def youtube_search(keyword: str, n: int = 20) -> list[dict]:
     r = _post("/tikhub", {"op": "search", "args": {"keyword": keyword, "platform": "youtube", "n": n}})
     if not r.get("ok"):
         raise KitError("유튜브 검색 실패: " + str(r.get("err") or r))
-    return r.get("rows") or []
+    return r.get("rows") or r.get("data") or []
 
 
 def search(keyword: str, platform: str, n: int = 30) -> list[dict]:
@@ -70,7 +70,7 @@ def search(keyword: str, platform: str, n: int = 30) -> list[dict]:
     r = _post("/tikhub", {"op": "search", "args": {"keyword": keyword, "platform": platform, "n": n}})
     if not r.get("ok"):
         raise KitError(f"{platform} 검색 실패: " + str(r.get("err") or r))
-    return r.get("rows") or []
+    return r.get("rows") or r.get("data") or []
 
 
 def youtube_details(video_id: str) -> dict:
@@ -88,3 +88,37 @@ def transcript(video_id: str) -> str:
             return r[key]
     segs = r.get("segments") or r.get("rows") or r.get("lines") or []
     return " ".join(str(s.get("text", s) if isinstance(s, dict) else s) for s in segs).strip()
+
+
+class Tab:
+    """볼케이노킷 크롬 탭 하나를 열어 그 탭에서만 이동·읽기를 하고, 끝나면 닫는다.
+    (탭 번호 없이 navigate 하면 매번 새 탭이 열리고, eval 은 사람이 보고 있는 탭에서 돌아 버린다.)"""
+
+    def __init__(self, url: str = "about:blank"):
+        self.url, self.id = url, None
+
+    def __enter__(self):
+        r = _post("/browser", {"op": "control_tab", "args": {"action": "open", "url": self.url, "owner": "carousel"}}, timeout=90)
+        if not r.get("ok"):
+            raise KitError("크롬 탭을 열지 못했어요: " + str(r.get("err")))
+        self.id = r["v"]["id"]
+        return self
+
+    def go(self, url: str, wait_ms: int = 2000) -> dict:
+        r = _post("/browser", {"op": "navigate", "args": {"url": url, "wait_ms": wait_ms, "tab_id": self.id, "owner": "carousel"}}, timeout=90)
+        if not r.get("ok"):
+            raise KitError("페이지를 열지 못했어요: " + str(r.get("err")))
+        return r.get("v") or {}
+
+    def run(self, expr: str, timeout: int = 60):
+        r = _post("/browser", {"op": "eval", "args": {"expr": expr, "tab_id": self.id, "owner": "carousel"}}, timeout=timeout + 30)
+        if not r.get("ok"):
+            raise KitError("페이지 읽기 실패: " + str(r.get("err")))
+        return r.get("v")
+
+    def __exit__(self, *exc):
+        if self.id is not None:
+            try:
+                _post("/browser", {"op": "control_tab", "args": {"action": "close", "tab_id": self.id, "owner": "carousel"}}, timeout=30)
+            except KitError:
+                pass

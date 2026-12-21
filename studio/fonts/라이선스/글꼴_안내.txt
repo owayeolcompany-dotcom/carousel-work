@@ -1,0 +1,11 @@
+이 프로그램에 들어 있는 글꼴은 모두 SIL 오픈 폰트 라이선스(OFL 1.1)로 배포되는 글꼴입니다.
+상업용으로 무료로 쓸 수 있고(인스타 게시물·광고·인쇄물 포함), 프로그램에 넣어 함께 배포할 수 있습니다.
+글꼴 파일만 따로 떼어 돈을 받고 파는 것은 안 됩니다. 라이선스 원문은 이 폴더의 OFL_*.txt 에 있습니다.
+
+- G마켓 산스 (GmarketSansTTFBold.ttf) — (주)지마켓, OFL 1.1
+- 검은고딕 Black Han Sans (BlackHanSans-Regular.ttf) — Zess Type, OFL 1.1
+- 고딕 A1 Gothic A1 (GothicA1-Black.ttf) — HanYang I&C, OFL 1.1
+- 나눔고딕 (NanumGothic-ExtraBold.ttf) · 나눔명조 (NanumMyeongjo-ExtraBold.ttf) — 네이버, OFL 1.1
+- IBM 플렉스 산스 KR (IBMPlexSansKR-Bold.ttf) — IBM, OFL 1.1
+- 도현 (DoHyeon-Regular.ttf) · 주아 (Jua-Regular.ttf) · 연성 (YeonSung-Regular.ttf) — 우아한형제들, OFL 1.1
+- 해바라기 Sunflower (Sunflower-Bold.ttf) — The Sunflower Project Authors, OFL 1.1

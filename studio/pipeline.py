@@ -11,7 +11,7 @@ from typing import Callable
 
 from PIL import Image
 
-from . import ai, frames, kit, render, script, source
+from . import ai, community, frames, kit, render, script, source
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "결과물"
@@ -72,7 +72,23 @@ JSON: {{"slides":[{{"no":1,"ok":true,"problem":""}}]}}
 """
 
 
-def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: None) -> Path:
+def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: None, style: dict | None = None) -> Path:
+    """url: 유튜브 영상 또는 커뮤니티 글 주소. style: {design, accent} (설정의 디자인 고르기)."""
+    style = style or {}
+    render.set_style(**{k: v for k, v in style.items() if k in render.DEFAULT_STYLE})   # 사진 고를 때(얼굴 큰 장면 피하기)부터 쓴다
+    url = (url or "").strip()
+    if url and not url.startswith("http") and not re.fullmatch(r"[A-Za-z0-9_-]{11}", url):
+        # 이슈 낱말을 넣으면 그 낱말로 요즘 조회수 높은 방송 뉴스 영상 중 안 쓴 것을 고른다
+        report(Progress(0, 1, f"«{url}» 소재 찾는 중"))
+        from . import recommend
+        rows = recommend.recommend(url, limit=3, min_views=int(style.get("min_views") or 0),
+                                   max_len=int(style.get("max_len") or 15) * 60, months=int(style.get("months") or 0),
+                                   exclude=[w.strip() for w in str(style.get("exclude") or "").split(",") if w.strip()])
+        if not rows:
+            raise Stop(f"«{url}» 로 쓸 만한 뉴스 영상을 못 찾았어요. 다른 낱말이나 주소를 넣어 주세요.")
+        url = rows[0]["url"]
+    # 유튜브가 아닌 주소(커뮤니티 글·뉴스 기사)는 그 글을 읽어 재료로 쓴다
+    is_post = community.is_community(url) or (url.startswith("http") and not re.search(r"youtu\.?be", url))
     done_w = 0
 
     def at(step: int, frac: float, msg: str):
@@ -87,7 +103,7 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
     for tool in ("claude",):
         if not shutil.which(tool):
             raise Stop(f"{tool} 이 설치되어 있지 않아요.")
-    vid = source.video_id(url)
+    vid = community.post_id(url) if is_post else source.video_id(url)
     dup = used_before(vid)
     if dup:
         raise Stop(dup)
@@ -98,9 +114,13 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
     work.mkdir(parents=True, exist_ok=True)
 
     # 2. 받아쓰기
-    at(1, 0, "영상 정보 읽는 중")
-    info = source.meta(vid)
-    text = source.material(info, work, lambda m: at(1, 0.3, m))
+    if is_post:
+        at(1, 0, "커뮤니티 글 읽는 중")
+        info, text = community.material(url, work, lambda m: at(1, 0.3, m))
+    else:
+        at(1, 0, "영상 정보 읽는 중")
+        info = source.meta(vid)
+        text = source.material(info, work, lambda m: at(1, 0.3, m))
 
     # 3. 대본
     at(2, 0, "대본 쓰는 중")
@@ -109,7 +129,7 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
         at(2, 0.9, "검사를 통과한 대본을 이어서 사용")
         d = json.loads(saved.read_text("utf-8"))
     else:
-        d = script.write(info.get("title") or "", text, lambda m: at(2, 0.4, m))
+        d = script.write(info.get("title") or "", text, lambda m: at(2, 0.4, m), count=style.get("slides"))
     dup = used_before("", d["topic_line"])
     if dup:
         raise Stop(dup)
@@ -160,6 +180,7 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
     run_stamp = "_".join(work.name.split("_")[:2])  # 이어서 해도 결과 폴더는 하나
     out = OUT / f"{run_stamp}_{title_clean.replace(' ', '_')}"
     out.mkdir(parents=True, exist_ok=True)
+    st = render.set_style(**{k: v for k, v in style.items() if k in render.DEFAULT_STYLE})
     render.choose_font(stamp)
     total = len(jobs)
 
@@ -207,8 +228,44 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
     render.contact(files, out / "전체_미리보기.jpg")
     (out / "설명글.txt").write_text(d.get("caption", "") + "\n\n" + d.get("hashtags", ""), "utf-8")
     meta = dict(source=url, video=info, script=d, photos=[{"file": str(p[0]), "from": p[1], "why": p[2]} for p in picks],
-                font=str(render._current["path"]), checks="모두 통과")
+                font=str(render._current["path"]), style=render.style(),
+                account=account, checks="모두 통과")
     (out / "검사결과.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
     remember(dict(video_id=vid, topic_line=d["topic_line"], date=stamp, folder=str(out)))
     report(Progress(5, 100, "다 만들었어요!"))
+    return out
+
+
+def cover_info(folder: Path) -> dict:
+    """표지 고치기 화면에 보여 줄 지금 표지 정보."""
+    m = json.loads((folder / "검사결과.json").read_text("utf-8"))
+    d = m["script"]
+    return dict(title_lines=d["title_lines"], keyword=d["title_keyword"], photo=m["photos"][0]["file"],
+                photos=[p["file"] for p in m["photos"]], account=m.get("account", ""), style=m.get("style") or {})
+
+
+def redraw_cover(folder: Path, title_lines: list[str], keyword: str, photo: str | None = None,
+                 account: str | None = None) -> Path:
+    """표지(01번)만 새 글·사진으로 다시 그린다. 본문 장은 건드리지 않는다."""
+    meta_f = folder / "검사결과.json"
+    m = json.loads(meta_f.read_text("utf-8"))
+    lines = [l.strip() for l in title_lines if l.strip()]
+    if not lines:
+        raise ValueError("표지 글을 한 줄 이상 적어 주세요.")
+    if not keyword or not any(keyword in l for l in lines):
+        raise ValueError("강조할 낱말은 표지 글 안에 그대로 있어야 해요.")
+    ph = Path(photo or m["photos"][0]["file"])
+    if not ph.is_file():
+        raise ValueError("고른 사진 파일이 없어요.")
+    st = m.get("style") or {}
+    render.set_style(**{k: v for k, v in st.items() if k in render.DEFAULT_STYLE})
+    acc = account if account is not None else m.get("account", "")
+    im = render.thumbnail(ph, lines, keyword, acc)
+    out = next(iter(sorted(folder.glob("01_*.jpg"))), folder / "01_썸네일.jpg")
+    im.save(out, quality=95)
+    m["script"]["title_lines"], m["script"]["title_keyword"] = lines, keyword
+    m["photos"][0]["file"] = str(ph)
+    meta_f.write_text(json.dumps(m, ensure_ascii=False, indent=1), "utf-8")
+    files = sorted(p for p in folder.glob("[0-9][0-9]_*.jpg"))
+    render.contact(files, folder / "전체_미리보기.jpg")
     return out

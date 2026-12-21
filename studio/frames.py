@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
-from . import ai, kit
+from . import render, ai, kit
 
 NEWS = ("뉴스", "news", "ytn", "mbc", "kbs", "sbs", "jtbc", "연합뉴스", "채널a", "mbn", "tv조선")
 CACHE = Path.home() / ".carousel_studio" / "capture_cache"
@@ -83,10 +83,10 @@ sessionStorage.setItem('yt-player-volume',JSON.stringify({data:JSON.stringify({v
 return 'ok'})()'''
 
 
-def silence() -> None:
+def silence(tab: "kit.Tab") -> None:
     """영상을 열기 전에 유튜브 음소거 설정을 먼저 켠다 (캡처 중 소리가 나지 않게)."""
-    kit._post("/browser", {"op": "navigate", "args": {"url": "https://www.youtube.com/robots.txt"}}, timeout=60)
-    kit._post("/browser", {"op": "eval", "args": {"expr": MUTE_JS}}, timeout=30)
+    tab.go("https://www.youtube.com/robots.txt", 0)
+    tab.run(MUTE_JS)
 
 
 def capture(vid: str, duration: float, say) -> list[Path]:
@@ -99,13 +99,17 @@ def capture(vid: str, duration: float, say) -> list[Path]:
     dur = max(30.0, float(duration or 120))
     times = [round(dur * (i + 0.5) / SHOTS, 1) for i in range(SHOTS)]
     say(f"크롬에서 영상 장면 캡처 중 ({vid}) · 소리 꺼짐")
-    silence()
-    kit._post("/browser", {"op": "navigate", "args": {"url": f"https://www.youtube.com/watch?v={vid}", "wait_ms": 2500}}, timeout=90)
-    r = kit._post("/browser", {"op": "eval", "args": {"expr": CAPTURE_JS + f"({json.dumps(vid)},{json.dumps(times)})",
-                                                      "timeout_ms": 280000}}, timeout=320)
+    # 이 일만 하는 탭 하나에서 하고 끝나면 닫는다 (다음 영상 자동 재생으로 소리가 나지 않게)
+    try:
+        with kit.Tab() as tab:
+            silence(tab)
+            tab.go(f"https://www.youtube.com/watch?v={vid}", 2500)
+            r = kit._post("/browser", {"op": "eval", "args": {"expr": CAPTURE_JS + f"({json.dumps(vid)},{json.dumps(times)})",
+                                                              "timeout_ms": 280000, "tab_id": tab.id, "owner": "carousel"}}, timeout=320)
+    except kit.KitError as exc:
+        say(f"캡처 실패: {exc}")
+        return []
     v = r.get("v") or {}
-    # 캡처가 끝나면 탭을 빈 화면으로 — 다음 영상 자동 재생으로 소리가 나지 않게
-    kit._post("/browser", {"op": "navigate", "args": {"url": "about:blank"}}, timeout=30)
     if not r.get("ok") or v.get("err"):
         return []
     keep = []
@@ -156,7 +160,10 @@ def _candidates(query: str, news_only: bool, banned: set[str], used: set[str], s
         vid = r["url"].rsplit("=", 1)[-1]
         if vid in banned:
             continue
+        avoid = render.style().get("face_big") == "avoid"
         for f in capture(vid, r.get("duration") or 0, say):
+            if avoid and render.big_face(Image.open(f)):
+                continue                      # 글과 상관없는 사람 얼굴이 크게 나온 장면은 고르지 않는다
             if digest(f) not in used:
                 out.append((f, r["url"]))
         if len(out) >= 20:
