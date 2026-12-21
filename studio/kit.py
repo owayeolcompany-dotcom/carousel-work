@@ -74,8 +74,16 @@ def search(keyword: str, platform: str, n: int = 30) -> list[dict]:
 
 
 def youtube_details(video_id: str) -> dict:
-    r = _post("/tikhub", {"op": "youtube_details", "args": {"video_id": video_id}})
-    return r if r.get("ok") else {}
+    """영상 정보(제목·채널·길이·조회수…). 볼케이노킷은 영상 주소(url)를 받고, 결과는 data.data 안에 온다.
+    못 읽으면 KitError (이유 포함)."""
+    r = _post("/tikhub", {"op": "youtube_details", "args": {"url": f"https://www.youtube.com/watch?v={video_id}",
+                                                            "language_code": "ko-KR"}}, timeout=120)
+    d = r.get("data") if r.get("ok") else None
+    if isinstance(d, dict) and isinstance(d.get("data"), dict):
+        d = d["data"]
+    if not isinstance(d, dict) or not d.get("title"):
+        raise KitError("영상 정보를 못 읽었어요: " + str(r.get("err") or "빈 결과")[:200])
+    return d
 
 
 def transcript(video_id: str) -> str:

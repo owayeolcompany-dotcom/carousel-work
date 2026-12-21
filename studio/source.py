@@ -21,10 +21,10 @@ def video_id(url: str) -> str:
 
 
 def meta(vid: str) -> dict:
-    r = kit._post("/tikhub", {"op": "youtube_details", "args": {"video_id": vid, "language_code": "ko-KR"}}, timeout=120)
-    d = (r or {}).get("data") or {}
-    if not r.get("ok") or not d.get("title"):
-        raise SourceError("영상 정보를 못 읽었어요: " + str(r.get("err") or "")[:200])
+    try:
+        d = kit.youtube_details(vid)
+    except kit.KitError as exc:
+        raise SourceError(str(exc)) from exc
     return dict(id=vid, title=d.get("title", ""), channel=d.get("author", ""), description=d.get("description", ""),
                 duration=int(float(d.get("length_seconds") or 0)), view_count=d.get("view_count"))
 

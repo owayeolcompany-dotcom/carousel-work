@@ -206,6 +206,33 @@ def post_count(sc: Screen) -> int | None:
 
 
 # ---------------- 한 편 올리기 ----------------
+def pick_photos(sc: Screen, need: int) -> int:
+    """«여러 항목 선택»을 켠 갤러리에서 맨 앞(최근) 사진부터 need 장을 순서대로 고른다. 고른 장수를 돌려준다.
+    폰으로 보낸 사진이 가장 최근이라 맨 앞에 있다(카메라 칸은 사진이 아니라 빠진다). 사진의 동그라미를 누르고,
+    한 화면에 다 안 보이면 갤러리를 조금 올려 가며 고른다."""
+    def state():
+        thumbs = sorted((n for n in sc.nodes() if n.rid.endswith("gallery_grid_item_thumbnail")), key=lambda n: (n.box[1], n.box[0]))
+        got = max((int(m) for n in thumbs for m in re.findall(r"번호 (\d+)", n.desc)), default=0)
+        return thumbs, got
+    thumbs, got = state()
+    for _round in range(6):
+        for n in thumbs:
+            if got >= need:
+                return got
+            if "선택한" in n.desc or n.box[3] - n.box[1] < 200:
+                continue                        # 이미 골랐거나 화면 끝에 잘린 칸
+            sc.tap((n.box[2] - 40, n.box[1] + 40))
+            sc.pause(0.5, 0.9)
+            got += 1
+        thumbs, got = state()                   # 눌린 결과를 다시 읽어 확인
+        if got >= need:
+            return got
+        sc.sh("input", "swipe", "540", "2100", "540", "1750", "500")      # 갤러리를 한 줄쯤 올린다
+        sc.pause(0.8, 1.2)
+        thumbs, got = state()
+    return got
+
+
 def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = True, test: bool = True,
                log: Callable[[str], None] = print, stop: Callable[[], bool] = lambda: False, tag: str = "폰") -> str:
     sc = Screen(serial, log, stop, tag)
@@ -232,16 +259,11 @@ def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = Tr
     if not post.reels:
         if len(post.images) > 1:
             sc.wait_tap("여러 항목 선택", "여러 개 선택", "Select multiple", "SELECT MULTIPLE", what="여러 항목 선택")
-        grid = [n for n in sc.nodes() if "gallery_grid" in n.rid or ("사진" in n.desc and n.clickable and n.box[1] > 300)]
-        grid.sort(key=lambda n: (n.box[1], n.box[0]))
         need = len(post.images)
-        if len(grid) < need:
+        picked = pick_photos(sc, need)
+        if picked < need:
             sc.snap("사진목록부족")
-            raise UploadFail(f"갤러리에서 사진 {need}장을 못 찾았어요 ({len(grid)}장 보임)")
-        for i, n in enumerate(grid[:need]):
-            if i == 0 and need > 1:
-                continue                              # 여러 항목 선택을 켜면 첫 장은 이미 골라져 있다
-            sc.tap(n)
+            raise UploadFail(f"갤러리에서 사진 {need}장을 다 고르지 못했어요 ({picked}장)")
         log(f"사진 {need}장 고름 (사진 순서 맞추기)")
     else:
         grid = [n for n in sc.nodes() if "gallery_grid" in n.rid or (("동영상" in n.desc or "Video" in n.desc) and n.clickable)]
@@ -285,8 +307,16 @@ def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = Tr
         sc.tap(box)
         type_korean(sc, post.caption)
         sc.sh("input", "keyevent", "4")             # 키보드 내리기
-    sc.snap("공유직전")
+    sc.snap("설명글")
     share = sc.find("공유", "Share")
+    if not share:          # 새 인스타: 설명글(캡션) 화면 오른쪽 위 ✓ 를 누르면 «공유» 화면이 나온다
+        top = [n for n in sc.nodes() if n.clickable and n.box[3] < 330 and (n.text or n.desc).strip() in ("완료", "Done", "다음", "Next")]
+        ok = top[0] if top else None              # 위 막대의 ✓ 만 (설명글 글자 속 낱말과 헷갈리지 않게)
+        if ok:
+            sc.tap(ok)
+            sc.pause(2.0, 3.0)
+            share = sc.find("공유", "Share")
+    sc.snap("공유직전")
     if not share:
         raise UploadFail("«공유» 단추를 못 찾았어요")
     if test:
