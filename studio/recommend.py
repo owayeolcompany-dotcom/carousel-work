@@ -7,10 +7,12 @@ from . import frames, kit, pipeline
 def age_days(published: str) -> float | None:
     """«7 hours ago», «3 weeks ago», «Streamed 2 days ago» 같은 글을 날 수로."""
     import re
-    m = re.search(r"(\d+)\s*(minute|hour|day|week|month|year)", published or "")
+    unit = {"minute": 1 / 1440, "hour": 1 / 24, "day": 1, "week": 7, "month": 30, "year": 365,
+            "분": 1 / 1440, "시간": 1 / 24, "일": 1, "주": 7, "개월": 30, "달": 30, "년": 365}
+    m = re.search(r"(\d+)\s*(minute|hour|day|week|month|year|분|시간|일|주|개월|달|년)", published or "")
     if not m:
         return None
-    return int(m.group(1)) * {"minute": 1 / 1440, "hour": 1 / 24, "day": 1, "week": 7, "month": 30, "year": 365}[m.group(2)]
+    return int(m.group(1)) * unit[m.group(2)]
 
 
 def recommend(topic: str, limit: int = 12, by_views: bool = True, min_views: int = 0, max_len: int = 900,
