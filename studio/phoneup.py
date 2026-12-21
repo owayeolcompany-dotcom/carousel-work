@@ -206,6 +206,31 @@ def post_count(sc: Screen) -> int | None:
 
 
 # ---------------- 한 편 올리기 ----------------
+def add_music(sc: Screen, log: Callable[[str], None]):
+    """마지막 «공유» 화면의 «음악 추가» 바로 밑에 인스타가 골라 준 추천곡 중 첫 곡을 누른다."""
+    row = next((n for n in sc.nodes() if n.text.strip() in ("음악 추가", "Add music")), None)
+    if not row:
+        log("음악 추가 칸이 없어 음원 없이 올려요")
+        return
+    chips = [n for n in sc.nodes() if n.clickable and row.box[3] <= n.box[1] < row.box[3] + 260 and (n.box[2] - n.box[0]) > 200]
+    if not chips:
+        log("인스타 추천곡이 없어 음원 없이 올려요")
+        return
+    pick = min(chips, key=lambda n: n.box[0])
+    sc.tap(pick)
+    sc.pause(2.0, 3.0)
+    name = " ".join(t for t in (pick.text, pick.desc) if t).strip()
+    if not sc.find("공유", "Share"):              # 곡 화면이 열렸으면 «완료»로 닫는다
+        done = next((n for n in sc.nodes() if n.clickable and (n.text or n.desc).strip() in ("완료", "Done")), None)
+        if done:
+            sc.tap(done)
+            sc.pause(1.5, 2.5)
+        else:
+            sc.sh("input", "keyevent", "4")
+            sc.pause(1.0, 1.5)
+    log("음원(인스타 추천): " + (name or "첫 추천곡"))
+
+
 def pick_photos(sc: Screen, need: int) -> int:
     """«여러 항목 선택»을 켠 갤러리에서 맨 앞(최근) 사진부터 need 장을 순서대로 고른다. 고른 장수를 돌려준다.
     폰으로 보낸 사진이 가장 최근이라 맨 앞에 있다(카메라 칸은 사진이 아니라 빠진다). 사진의 동그라미를 누르고,
@@ -273,28 +298,6 @@ def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = Tr
     sc.snap("사진고름")
     sc.wait_tap("다음", "Next", what="다음")
     sc.pause(2.0, 3.0)
-    # ③ 음원 (캐러셀만)
-    if music and not post.reels:
-        m = sc.find("음악 추가", "Add music")
-        if m:
-            sc.tap(m)
-            sc.pause(2.0, 3.0)
-            hot = sc.find("인기 상승", "Trending")
-            if hot:
-                sc.tap(hot)
-                sc.pause(1.5, 2.5)
-            songs = [n for n in sc.nodes() if n.clickable and n.text and n.box[1] > 500][:5]
-            if songs:
-                pick = random.choice(songs)
-                sc.tap(pick)
-                log("음원: " + (pick.text or "인기 상승 곡"))
-                sc.pause(1.5, 2.5)
-                done = sc.find("완료", "Done")
-                if done:
-                    sc.tap(done)
-            else:
-                sc.sh("input", "keyevent", "4")
-                log("음원을 못 골라 음원 없이 올려요")
     nxt = sc.find("다음", "Next")
     if nxt:
         sc.tap(nxt)
@@ -316,6 +319,9 @@ def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = Tr
             sc.tap(ok)
             sc.pause(2.0, 3.0)
             share = sc.find("공유", "Share")
+    if share and music and not post.reels:
+        add_music(sc, log)
+        share = sc.find("공유", "Share")
     sc.snap("공유직전")
     if not share:
         raise UploadFail("«공유» 단추를 못 찾았어요")
