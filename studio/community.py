@@ -12,16 +12,14 @@ from pathlib import Path
 from . import kit
 
 # 이름, 인기글 목록 주소, 글 주소 모양, 본문 칸(앞에서부터 찾는다)
-SITES = {
-    "네이트판": ("https://pann.nate.com/talk/ranking", r"pann\.nate\.com/talk/\d{6,}$", ["#contentArea", ".posting"]),
+SITES = {   # 설명서 «찾아볼 커뮤니티» 7곳 (에펨코리아·네이버 카페는 프로그램이 직접 못 읽게 막혀 있어 AI가 기사 확인 때 웹 검색으로 봄)
+    "디시인사이드": ("https://gall.dcinside.com/board/lists/?id=dcbest", r"board/view/\?id=dcbest&no=\d+", [".write_div", ".writing_view_box"]),
     "더쿠": ("https://theqoo.net/hot", r"theqoo\.net/hot/\d{8,}$", [".xe_content", "article"]),
-    "에펨코리아": ("https://www.fmkorea.com/best", r"fmkorea\.com/best/\d{6,}$", [".xe_content", "article"]),
-    "디시 실베": ("https://gall.dcinside.com/board/lists/?id=dcbest", r"board/view/\?id=dcbest&no=\d+", [".write_div", ".writing_view_box"]),
-    "루리웹": ("https://bbs.ruliweb.com/best/humor_only", r"ruliweb\.com/best/board/\d+/read/\d+", [".view_content", ".board_main_view"]),
+    "네이트판": ("https://pann.nate.com/talk/ranking", r"pann\.nate\.com/talk/\d{6,}$", ["#contentArea", ".posting"]),
     "인스티즈": ("https://www.instiz.net/pt", r"instiz\.net/pt/\d+", ["#memo_content_1", ".memo_content"]),
+    "루리웹": ("https://bbs.ruliweb.com/best/humor_only", r"ruliweb\.com/best/board/\d+/read/\d+", [".view_content", ".board_main_view"]),
     "클리앙": ("https://www.clien.net/service/group/clien_all?od=T33", r"clien\.net/service/board/park/\d+", [".post_article", ".post_content"]),
-    "뽐뿌": ("https://www.ppomppu.co.kr/hot.php", r"ppomppu\.co\.kr/zboard/(?:view|zboard)\.php\?id=(?:freeboard|issue|humor)&no=\d+", ["td.board-contents", ".board-contents", "#realArticleView"]),
-    "보배드림": ("https://m.bobaedream.co.kr/board/new_writing/best", r"bobaedream\.co\.kr/board/bbs_view/best/\d+", [".article-body", ".content02", "article"]),
+    "엠엘비파크": ("https://mlbpark.donga.com/mp/best.php?b=bullpen&m=like", r"mlbpark\.donga\.com/mp/b\.php\?b=bullpen&id=\d+&m=view", ["#contentDetail", ".ar_txt"]),
 }
 
 LIST_JS = """(()=>{const o=[];document.querySelectorAll('a[href]').forEach(a=>{const t=(a.innerText||'').trim().replace(/\\s+/g,' ');if(t.length>=6&&t.length<=120)o.push([t,a.href])});return JSON.stringify(o.slice(0,500))})()"""
@@ -35,10 +33,9 @@ _SKIP = re.compile(r"공지|필독|이용 ?규칙|이벤트|광고|쿠폰|룰렛
 
 
 def _clean(site: str, title: str) -> str:
-    t = re.sub(r"\s*\[\d+\]\s*$", "", title)                        # 에펨 댓글 수
+    t = re.sub(r"\s*\[\d+\]\s*$", "", title)                        # 댓글 수
     t = re.sub(r"^\[[^\]]{1,6}갤\]\s*", "", t)                       # 디시 갤 이름
     t = re.sub(r"^(모공|새로운소식|사는얘기)\s+", "", t)                # 클리앙 게시판 이름
-    t = re.split(r"\s+(이미지|동영상|모바일)\s+", t)[0]                  # 보배 꼬리표
     t = re.sub(r"\s*\(\d+\)\s*$|\s+\d+(\s+\d+)?$", "", t)              # 끝에 붙은 댓글 수
     if site == "루리웹":
         t = re.sub(r"^\d{1,2}\s+", "", t)                               # 순위 번호

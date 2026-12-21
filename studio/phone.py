@@ -177,13 +177,38 @@ def _open(serial: str, url: str):
     _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, IG, serial=serial)
 
 
+def locked(serial: str) -> bool:
+    win = _adb("shell", "dumpsys", "window", serial=serial)
+    return bool(re.search(r"mDreamingLockscreen=true|isStatusBarKeyguard=true|mShowingLockscreen=true|mKeyguardShowing=true", win))
+
+
+def unlock(serial: str, pin: str = "") -> bool:
+    """화면을 켜고 잠금을 푼다 (숫자 PIN). 풀렸으면 True."""
+    _adb("shell", "input", "keyevent", "224", serial=serial)
+    time.sleep(0.8)
+    if not locked(serial):
+        return True
+    w, h = _size(serial)
+    _adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.85)), str(w // 2), str(int(h * 0.3)), "300", serial=serial)
+    time.sleep(1.0)
+    if pin:
+        _adb("shell", "input", "text", pin, serial=serial)
+        _adb("shell", "input", "keyevent", "66", serial=serial)
+        time.sleep(1.6)
+    return not locked(serial)
+
+
+IN_USE = "폰 화면이 켜져 있어요(쓰는 중)"
+
+
 def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
-            stop: Callable[[], bool] = lambda: False, force: bool = False) -> str:
+            stop: Callable[[], bool] = lambda: False, force: bool = False, pin: str = "") -> str:
     """쿠키작업 한 번. 돌려주는 값은 한 줄 결과."""
     if not force and in_use(serial):
-        return "폰을 쓰는 중이라 건너뜀"
+        return IN_USE
     h = Hand(serial, log, stop)
-    h.sh("input", "keyevent", "224")                       # 화면 켜기
+    if not unlock(serial, pin):
+        return "잠금을 못 풀었어요 — «폰 연결 → 등록한 폰»의 잠금 PIN 이 폰 비밀번호와 같은지 봐 주세요"
     h.sh("cmd", "media_session", "volume", "--stream", "3", "--set", "0")  # 소리 0
     words = [w for w in re.split(r"[,/·\n]+", topic or "") if w.strip()]
     tag = re.sub(r"\s+", "", random.choice(words)) if words else ""
@@ -233,17 +258,20 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
 
 
 # ---------- 하루 일정 ----------
-def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: float = 9, end_h: float = 23,
-             minutes: tuple[int, int] = (10, 20), fixed: list[str] | None = None,
+def plan_day(serials: list[str], per_day: tuple[int, int] = (2, 4), start_h: float = 7, end_h: float = 23.5,
+             minutes: tuple[int, int] = (18, 32), fixed: list[str] | None = None, parallel: int = 3,
              seed: float | None = None) -> list[tuple[float, str, float]]:
-    """오늘 (시작 시각, 폰, 분) 목록. 폰끼리 겹치지 않게 엇갈린다.
-    fixed 가 있으면(«10:00» 같은 시각 목록) 그 시각 근처(±10분)에서 시작한다."""
+    """오늘 (시작 시각, 폰, 분) 목록. 같은 폰은 겹치지 않고(앞 회차 끝 + 5분 뒤), 한꺼번에 도는 폰은 parallel 대까지.
+    fixed 가 있으면(«09:15» 같은 시각 목록) 그 시각 근처(±10분)에서 켠 폰 전부가 한 번씩 돈다(넘치면 뒤로 밀림)."""
     rnd = random.Random(seed)
     day0 = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
     slots: list[tuple[float, str, float]] = []
 
-    def free(t, m):
-        return all(abs(t - t2) > (m2 + m) * 60 + 300 for t2, _, m2 in slots)
+    def free(t, s, m):
+        a, b = t, t + m * 60
+        if any(s2 == s and a < t2 + m2 * 60 + 300 and t2 < b + 300 for t2, s2, m2 in slots):
+            return False
+        return sum(1 for t2, s2, m2 in slots if a < t2 + m2 * 60 and t2 < b) < max(1, parallel)
 
     for s in serials:
         if fixed:
@@ -251,8 +279,8 @@ def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: flo
                 h, mm = (int(x) for x in hm.split(":"))
                 m = rnd.uniform(*minutes)
                 t = day0 + h * 3600 + mm * 60 + rnd.uniform(-600, 600)
-                for _try in range(50):          # 다른 폰과 겹치면 뒤로 밀어 엇갈리게
-                    if free(t, m):
+                for _try in range(50):          # 한꺼번에 도는 폰이 넘치면 뒤로 밀어 엇갈리게
+                    if free(t, s, m):
                         slots.append((t, s, m))
                         break
                     t += rnd.uniform(5, 12) * 60
@@ -260,8 +288,8 @@ def plan_day(serials: list[str], per_day: tuple[int, int] = (1, 2), start_h: flo
         for _ in range(rnd.randint(*per_day)):
             m = rnd.uniform(*minutes)
             for _try in range(50):
-                t = day0 + rnd.uniform(start_h, end_h) * 3600
-                if free(t, m):
+                t = day0 + rnd.uniform(start_h, max(start_h, end_h - m / 60)) * 3600
+                if free(t, s, m):
                     slots.append((t, s, m))
                     break
     return sorted(slots)
@@ -319,3 +347,37 @@ def wireless_pair(name: str, pw: str, stop: Callable[[], bool], log: Callable[[s
                 return hit[0]
         time.sleep(1.5)
     raise PhoneError("짝짓기는 됐는데 연결을 못 했어요. 폰의 «무선 디버깅»이 켜져 있는지 보고 «다시 찾기»를 누르세요.")
+
+
+# ---------- 무선 (6자리 코드) ----------
+def pair_code(addr: str, code: str) -> str:
+    """«페어링 코드로 기기 페어링» 화면의 IP:포트 와 6자리 코드로 짝짓는다."""
+    if not re.fullmatch(r"[\d.]+:\d+", addr.strip()) or not re.fullmatch(r"\d{6}", code.strip()):
+        raise PhoneError("IP 주소·포트(예 192.168.0.51:37123)와 6자리 숫자를 그대로 적어 주세요.")
+    out = _adb("pair", addr.strip(), code.strip(), timeout=30)
+    if "Successfully paired" not in out:
+        raise PhoneError("페어링에 실패했어요: " + out.strip()[:200])
+    return "페어링됐어요. 이제 무선 디버깅 첫 화면 맨 위 «IP 주소 및 포트»를 적고 «연결»을 눌러 주세요."
+
+
+def connect(addr: str) -> str:
+    if not re.fullmatch(r"[\d.]+:\d+", addr.strip()):
+        raise PhoneError("IP 주소와 포트를 «192.168.0.51:41235» 처럼 적어 주세요.")
+    out = _adb("connect", addr.strip(), timeout=20)
+    if "connected" not in out or "cannot" in out:
+        raise PhoneError("연결하지 못했어요: " + out.strip()[:200])
+    return "연결됐어요."
+
+
+def reconnect() -> list[str]:
+    """무선 다시 연결 — 이 PC와 짝지은 폰 중 지금 보이는 것을 다시 잇는다."""
+    done = []
+    for _n, t, a in _mdns():
+        if "connect" in t and "connected" in _adb("connect", a, timeout=20):
+            done.append(a)
+    return done
+
+
+def has_keyboard(serial: str) -> bool:
+    return "com.android.adbkeyboard" in _adb("shell", "pm", "list", "packages", "com.android.adbkeyboard", serial=serial)
+

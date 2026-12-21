@@ -83,7 +83,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         data = f.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Type", {".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/mp4"}
+                         .get(f.suffix.lower(), "image/jpeg"))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         if body:
@@ -110,7 +111,7 @@ class Tunnel:
     def __enter__(self):
         exe = install(self.say)
         key = secrets.token_urlsafe(16)
-        paths = {f"/{key}/{i:02d}.jpg": f for i, f in enumerate(self.files, 1)}
+        paths = {f"/{key}/{i:02d}{f.suffix.lower() or '.jpg'}": f for i, f in enumerate(self.files, 1)}
         handler = type("H", (_Handler,), {"files": paths})
         self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=self._srv.serve_forever, daemon=True).start()

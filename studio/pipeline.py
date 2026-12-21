@@ -72,21 +72,33 @@ JSON: {{"slides":[{{"no":1,"ok":true,"problem":""}}]}}
 """
 
 
+def _words(text) -> list[str]:
+    return [w.strip() for w in str(text or "").split(",") if w.strip()]
+
+
 def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: None, style: dict | None = None) -> Path:
     """url: 유튜브 영상 또는 커뮤니티 글 주소. style: {design, accent} (설정의 디자인 고르기)."""
     style = style or {}
     render.set_style(**{k: v for k, v in style.items() if k in render.DEFAULT_STYLE})   # 사진 고를 때(얼굴 큰 장면 피하기)부터 쓴다
     url = (url or "").strip()
-    if url and not url.startswith("http") and not re.fullmatch(r"[A-Za-z0-9_-]{11}", url):
-        # 이슈 낱말을 넣으면 그 낱말로 요즘 조회수 높은 방송 뉴스 영상 중 안 쓴 것을 고른다
-        report(Progress(0, 1, f"«{url}» 소재 찾는 중"))
+    how = style.get("find") or {}
+    issue = ""
+    if not url and how.get("how") == "issue":
         from . import recommend
-        rows = recommend.recommend(url, limit=3, min_views=int(style.get("min_views") or 0),
-                                   max_len=int(style.get("max_len") or 15) * 60, months=int(style.get("months") or 0),
-                                   exclude=[w.strip() for w in str(style.get("exclude") or "").split(",") if w.strip()])
-        if not rows:
-            raise Stop(f"«{url}» 로 쓸 만한 뉴스 영상을 못 찾았어요. 다른 낱말이나 주소를 넣어 주세요.")
-        url = rows[0]["url"]
+        report(Progress(0, 1, "요즘 이슈 찾는 중"))
+        pick = recommend.find_issue(how.get("field", ""), how.get("custom", ""), list(how.get("sites") or []),
+                                    _words(how.get("exclude")), lambda m: report(Progress(0, 2, m)), react=how.get("react", True))
+        url, issue = pick["url"], pick.get("issue", "")
+    elif not url or (not url.startswith("http") and not re.fullmatch(r"[A-Za-z0-9_-]{11}", url)):
+        # 소재 기준(문장·낱말)으로 유튜브에서 터진 영상 중 안 쓴 것을 고른다
+        from . import recommend
+        crit = url or how.get("criterion", "")
+        if not crit:
+            raise Stop("찾을 소재가 없어요. 링크를 넣거나 «자동제작»에서 소재 기준을 적어 주세요.")
+        report(Progress(0, 1, f"«{crit}» 소재 찾는 중"))
+        row = recommend.find(crit, {k: how.get(k) for k in ("min_views", "months", "max_sec", "korean_only", "exclude", "kind", "tags")},
+                             lambda m: report(Progress(0, 2, m)))
+        url = row["url"]
     # 유튜브가 아닌 주소(커뮤니티 글·뉴스 기사)는 그 글을 읽어 재료로 쓴다
     is_post = community.is_community(url) or (url.startswith("http") and not re.search(r"youtu\.?be", url))
     done_w = 0
@@ -100,7 +112,7 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
     ok, why = kit.ready()
     if not ok:
         raise Stop(why)
-    for tool in ("claude",):
+    for tool in ("codex" if ai.engine() == "codex" else "claude",):
         if not shutil.which(tool):
             raise Stop(f"{tool} 이 설치되어 있지 않아요.")
     vid = community.post_id(url) if is_post else source.video_id(url)
@@ -129,7 +141,13 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
         at(2, 0.9, "검사를 통과한 대본을 이어서 사용")
         d = json.loads(saved.read_text("utf-8"))
     else:
-        d = script.write(info.get("title") or "", text, lambda m: at(2, 0.4, m), count=style.get("slides"))
+        note = ""
+        if issue:
+            note = (f"[이슈 방식] 주 소재: {issue}. 그날 소식을 그대로 옮기지 말고 주 소재 안의 이야기 하나(일이 시작된 계기, "
+                    "한쪽이 했던 뜻밖의 대응, 당사자가 했던 말 같은 것)로 쓴다. 주변 사람 근황이나 비슷한 다른 사건으로 넘어가지 않는다. "
+                    "기사로 확인되는 사실만 쓴다.")
+        d = script.write(info.get("title") or "", text, lambda m: at(2, 0.4, m), count=style.get("slides"),
+                         hook=style.get("hook") or "hide", rules=list(style.get("rules") or []), note=note)
     dup = used_before("", d["topic_line"])
     if dup:
         raise Stop(dup)
@@ -201,6 +219,7 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
 
     # 6. 최종 검사 — 처음엔 전체, 그 뒤엔 바꾼 장만 다시 본다 (통과한 장을 다시 흔들지 않게)
     todo = list(range(total))
+    remaining: list[str] = list(d.get("remaining") or [])
     for attempt in range(1, 4):
         at(5, 0.1 + 0.25 * (attempt - 1), "완성된 장을 직접 보고 검사 중" if attempt == 1 else f"바꾼 장 다시 검사 중 ({attempt - 1}번째)")
         # 코드로 먼저: 어두워서 알아볼 수 없는 사진은 AI 판정 없이 불합격
@@ -212,8 +231,9 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
         bad = dark + [b for b in r.get("slides", []) if not b.get("ok") and int(b.get("no", 0)) - 1 in rest]
         if not bad:
             break
-        if attempt == 3:
-            raise Stop("최종 검사 불합격: " + " / ".join(f"{b['no']}번 {b.get('problem')}" for b in bad))
+        if attempt == 3:   # 고쳐도 남으면 가장 잘된 판으로 저장하고 남은 곳을 «확인할 곳.txt» 에 적는다
+            remaining += [f"{b['no']}번 장: {b.get('problem')}" for b in bad]
+            break
         todo = []
         for b in bad:
             k = int(b["no"]) - 1
@@ -227,9 +247,12 @@ def run(url: str, account: str, report: Callable[[Progress], None] = lambda p: N
 
     render.contact(files, out / "전체_미리보기.jpg")
     (out / "설명글.txt").write_text(d.get("caption", "") + "\n\n" + d.get("hashtags", ""), "utf-8")
+    if remaining:
+        (out / "확인할 곳.txt").write_text("검사에서 끝까지 남은 곳이에요. 그 장만 보고 괜찮으면 그대로 쓰세요.\n\n- "
+                                       + "\n- ".join(remaining) + "\n", "utf-8")
     meta = dict(source=url, video=info, script=d, photos=[{"file": str(p[0]), "from": p[1], "why": p[2]} for p in picks],
                 font=str(render._current["path"]), style=render.style(),
-                account=account, checks="모두 통과")
+                account=account, checks="확인할 곳 있음" if remaining else "모두 통과", remaining=remaining)
     (out / "검사결과.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
     remember(dict(video_id=vid, topic_line=d["topic_line"], date=stamp, folder=str(out)))
     report(Progress(5, 100, "다 만들었어요!"))

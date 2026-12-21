@@ -1,222 +1,79 @@
-"""인스타 오토 스튜디오 (새 단순 화면) — 50~60대가 보기 편하게 큰 글씨·큰 버튼."""
+"""인스타 오토 스튜디오 — 그라운드 설명서(66쪽) 화면 구성을 따른다. 50~60대가 보기 편하게 큰 글씨·큰 단추."""
 from __future__ import annotations
 
 import json
-import os
-import subprocess
+import random
+import re
 import sys
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-                               QDialog, QFileDialog, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio import ai, community, instagram, kit, phone, pipeline, preview, recommend, render, updater  # noqa: E402
+from screens.command import CommandMixin  # noqa: E402
+from screens.common import (G, GRAD, QSS, _UI_FONT, FnWorker, Relay, button, card, clear, col, label, load_settings,  # noqa: E402
+                            note, num, open_folder, page, pill, row, save_settings, seg, small_edit, stamp, term, toggle)
+from screens.oneclick import OneClickMixin  # noqa: E402
+from screens.pc_up import PcUpMixin  # noqa: E402
+from screens.phone_up import PhoneUpMixin  # noqa: E402
+from screens.sched import SchedMixin  # noqa: E402
+from screens.settings_page import SettingsMixin  # noqa: E402
+from studio import ai, community, phone, phoneup, pipeline, posts, preview, recommend, render, updater  # noqa: E402
 
-SETTINGS = pipeline.DATA / "설정.json"
-G = "#7C3AED"          # 보라 (주 색)
-O = "#F97316"          # 주황 (그라데이션 끝)
-GRAD = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {G}, stop:1 {O})"
-OK = "#16A34A"
-_UI_FONT = "Apple SD Gothic Neo" if sys.platform == "darwin" else "Malgun Gothic"
-
-QSS = f"""
-QWidget {{ background: #F5F6FA; color: #1F2330; font-family: '{_UI_FONT}', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; font-size: 18px; }}
-QLabel#h1 {{ font-size: 30px; font-weight: 800; }}
-QLabel#h2 {{ font-size: 21px; font-weight: 800; }}
-QLabel#sub {{ color: #4B5263; font-size: 17px; }}
-QLabel#h3 {{ font-size: 17px; font-weight: 700; color: #4B5263; }}
-QLabel#small {{ font-size: 15px; color: #8A90A0; }}
-QLabel#warn {{ font-size: 16px; color: #B45309; font-weight: 700; }}
-QFrame#prow {{ background: white; border: 1px solid #E6E8EF; border-radius: 14px; }}
-QFrame#prow QLabel, QFrame#prow QCheckBox {{ background: white; }}
-QFrame#prow QLineEdit {{ min-height: 30px; font-size: 16px; padding: 4px 10px; border-radius: 10px; }}
-QWidget#plain {{ background: transparent; }}
-QPushButton#seg {{ padding: 10px; font-size: 17px; }}
-QPushButton#seg:checked {{ border: 2px solid {G}; background: #F3EEFF; color: {G}; }}
-QPushButton#soft {{ background: #F3EEFF; border: 1px solid #DCCFFD; color: {G}; }}
-QCheckBox#toggle {{ background: white; font-size: 17px; font-weight: 700; spacing: 10px; }}
-QCheckBox#toggle::indicator {{ width: 48px; height: 26px; border-radius: 13px; background: #D1D5DB; }}
-QCheckBox#toggle::indicator:checked {{ background: {G}; }}
-QComboBox {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 6px 14px; font-size: 18px; min-height: 44px; }}
-QPlainTextEdit#term {{ background: #14151B; color: #E2E8F0; border-radius: 12px; padding: 12px; font-family: Consolas, 'Malgun Gothic'; font-size: 15px; }}
-QFrame#card {{ background: white; border: 1px solid #E6E8EF; border-radius: 18px; }}
-QFrame#card QLabel, QFrame#card QCheckBox {{ background: white; }}
-QPushButton {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 12px 18px; font-size: 18px; font-weight: 700; }}
-QPushButton:hover {{ border-color: {G}; color: {G}; }}
-QPushButton:disabled {{ color: #A0A6B4; }}
-QPushButton#big {{ background: {GRAD}; color: white; border: none; font-size: 22px; font-weight: 800; padding: 18px; border-radius: 14px; }}
-QPushButton#big:hover {{ color: white; }}
-QPushButton#big:disabled {{ background: #C5C9D3; }}
-QPushButton#pick {{ text-align: left; padding: 12px 18px; font-size: 17px; font-weight: 600; min-height: 64px; }}
-QPushButton#pick:checked {{ border: 2px solid {G}; background: #F3EEFF; }}
-QLineEdit {{ background: white; border: 1px solid #D5D8E1; border-radius: 12px; padding: 6px 14px; font-size: 18px; min-height: 44px; }}
-QLineEdit:focus, QComboBox:focus {{ border: 2px solid {G}; }}
-QProgressBar {{ border: none; border-radius: 10px; background: #ECEEF4; height: 22px; text-align: center; font-size: 15px; font-weight: 800; color: #1F2330; }}
-QProgressBar::chunk {{ background: {GRAD}; border-radius: 10px; }}
-QFrame#side {{ background: #15161C; }}
-QFrame#side QLabel {{ background: #15161C; color: white; }}
-QPushButton#nav {{ background: transparent; color: #C9CCD6; border: none; border-radius: 10px; text-align: left; padding: 11px 14px; font-size: 17px; font-weight: 600; }}
-QPushButton#nav:hover {{ background: #23252E; color: white; }}
-QPushButton#nav:checked {{ background: #2B2D38; color: white; font-weight: 800; }}
-QPushButton#oneclick {{ background: {GRAD}; color: white; border: none; border-radius: 14px; padding: 14px; font-size: 18px; font-weight: 800; text-align: left; }}
-QFrame#hero {{ background: {GRAD}; border: none; border-radius: 20px; }}
-QFrame#hero QLabel {{ background: transparent; color: white; }}
-QFrame#stat {{ background: white; border: 1px solid #E6E8EF; border-radius: 16px; }}
-QFrame#stat QLabel {{ background: white; }}
-"""
-
-
-def open_folder(path: Path) -> None:
-    if os.name == "nt":
-        os.startfile(str(path))
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])
-    else:
-        subprocess.Popen(["xdg-open", str(path)])
-
-
-def parse_rec_tabs(text: str) -> list:
-    """«이름: 말1, 말2» 줄들을 [(이름, [말…])]로. 검색어가 없으면 이름을 검색어로 쓴다."""
-    out, seen = [], set()
-    for line in text.splitlines():
-        name, _, rest = line.partition(":")
-        name = name.strip()
-        if not name or name in seen:
-            continue
-        words = [w.strip() for w in rest.replace("，", ",").split(",") if w.strip()] or [name]
-        seen.add(name)
-        out.append([name, words])
-    return out
-
-
-def load_settings() -> dict:
-    if SETTINGS.is_file():
-        return json.loads(SETTINGS.read_text("utf-8"))
-    return {"account": "다시보기 연구소", "topic": "생활 정보"}
-
-
-def save_settings(s: dict) -> None:
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=1), "utf-8")
-
-
-def label(text: str, name: str = "", wrap=True) -> QLabel:
-    l = QLabel(text)
-    if name:
-        l.setObjectName(name)
-    l.setWordWrap(wrap)
-    return l
-
-
-def card(*widgets) -> QFrame:
-    f = QFrame()
-    f.setObjectName("card")
-    v = QVBoxLayout(f)
-    v.setContentsMargins(28, 24, 28, 24)
-    v.setSpacing(16)
-    for w in widgets:
-        v.addWidget(w) if isinstance(w, QWidget) else v.addLayout(w)
-    return f
-
-
-def page(*widgets) -> QScrollArea:
-    inner = QWidget()
-    v = QVBoxLayout(inner)
-    v.setContentsMargins(40, 28, 40, 40)
-    v.setSpacing(20)
-    for w in widgets:
-        v.addWidget(w) if isinstance(w, QWidget) else v.addLayout(w)
-    v.addStretch(1)
-    s = QScrollArea()
-    s.setWidgetResizable(True)
-    s.setFrameShape(QFrame.NoFrame)
-    s.setWidget(inner)
-    return s
+CRITERIA = ["조회수 잘 나온 감동·화제 실화 사연", "외국인이 한국에 놀라는 이야기", "동물 감동 실화", "자동차 꿀팁", "생활 법률 상식",
+            "연예인 미담 사연"]
+FIELDS = ["연예", "사회", "스포츠", "정치", "경제", "세계", "IT·과학"]
+MAX_TOPICS = 30
+AUTO_DEFAULT = dict(v=2, mode="youtube", criterion=CRITERIA[0], kind="both", tags="", exclude="", min_views=100, months=36,
+                    max_sec=180, korean_only=False, slides=10, hook="hide", field="연예", custom="", sites=list(community.SITES),
+                    count=2)
 
 
 class Worker(QObject):
+    """캐러셀 한 편 만들기. halt 를 켜면 다음 진행 알림 때 멈춘다(만들던 편은 저장하지 않음)."""
     progress = Signal(int, int, str)
     finished = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, url: str, account: str, style: dict | None = None):
+    def __init__(self, url: str, account: str, style: dict):
         super().__init__()
-        self.url, self.account, self.style = url, account, dict(style or {})
+        self.url, self.account, self.style = url, account, dict(style)
+        self.halt = False
+
+    def report(self, p):
+        if self.halt:
+            raise pipeline.Stop("멈췄어요 (만들던 편은 저장하지 않았어요)")
+        self.progress.emit(p.step, p.percent, p.message)
 
     def run(self):
         try:
-            out = pipeline.run(self.url, self.account, lambda p: self.progress.emit(p.step, p.percent, p.message), self.style)
+            out = pipeline.run(self.url, self.account, self.report, self.style)
             self.finished.emit(str(out))
         except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             self.failed.emit(str(exc))
 
 
-class UploadWorker(QObject):
-    log = Signal(str)
-    done = Signal(str, str)             # 게시물 주소, 오류
-
-    def __init__(self, folder: Path, token: str):
-        super().__init__()
-        self.folder, self.token = folder, token
-
-    def run(self):
-        try:
-            self.done.emit(instagram.publish_carousel(self.folder, self.token, self.log.emit), "")
-        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
-            self.done.emit("", str(exc))
-
-
-class FnWorker(QObject):
-    """오래 걸리는 일 하나를 뒤에서 돌린다. fn(say) 의 결과를 돌려준다."""
-    log = Signal(str)
-    done = Signal(object, str)          # 결과, 오류
-
-    def __init__(self, fn):
-        super().__init__()
-        self.fn = fn
-
-    def run(self):
-        try:
-            self.done.emit(self.fn(self.log.emit), "")
-        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
-            self.done.emit(None, str(exc))
-
-
-class RecWorker(QObject):
-    done = Signal(str, list, str)       # 탭 열쇠, 결과, 오류
-
-    def __init__(self, key, fn):
-        super().__init__()
-        self.key, self.fn = key, fn
-
-    def run(self):
-        try:
-            self.done.emit(self.key, self.fn(), "")
-        except Exception as exc:
-            self.done.emit(self.key, [], str(exc))
-
-
 class CookieWorker(QObject):
-    log = Signal(str)
-    done = Signal(str)
+    log = Signal(str, str)          # 폰, 글
+    done = Signal(str, str)         # 폰, 결과
 
-    def __init__(self, serial, topic, minutes, force):
+    def __init__(self, serial, minutes, force, pin):
         super().__init__()
-        self.args = (serial, topic, minutes)
-        self.force = force
+        self.serial, self.minutes, self.force, self.pin = serial, minutes, force, pin
         self.halt = False
 
     def run(self):
         try:
-            msg = phone.session(*self.args, log=self.log.emit, stop=lambda: self.halt, force=self.force)
-        except Exception as exc:
+            msg = phone.session(self.serial, "", self.minutes, log=lambda m: self.log.emit(self.serial, m), stop=lambda: self.halt,
+                                force=self.force, pin=self.pin)
+        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             msg = "멈췄어요: " + str(exc)
-        self.done.emit(msg)
+        self.done.emit(self.serial, msg)
 
 
 class UpdWorker(QObject):
@@ -231,7 +88,7 @@ class UpdWorker(QObject):
             n = updater.check()
             ver = updater.apply() if (self.apply and n) else ""
             self.done.emit(n, ver, "")
-        except Exception as exc:
+        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             self.done.emit(0, "", str(exc))
 
 
@@ -246,39 +103,64 @@ class PairWorker(QObject):
     def run(self):
         try:
             self.done.emit(phone.wireless_pair(self.name, self.pw, lambda: self.halt, self.log.emit), "")
-        except Exception as exc:
+        except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             self.done.emit("", str(exc))
 
 
-class Main(QMainWindow):
-    NAV = [("home", "🏠  홈"), ("make", "🖼  캐러셀 만들기"), ("auto", "⚡  자동제작"), ("cookie", "🍪  쿠키작업"),
-           ("phone_up", "📱  폰 업로드"), ("pc_up", "💻  PC 업로드"), ("sched", "⏰  자동 시작"),
-           ("phone", "🔌  폰 연결"), ("command", "💬  명령하기"), ("settings", "⚙  설정")]
+def cond_text(a: dict) -> str:
+    """찾아올 영상 조건 한 줄 (예: 조회수 100만 이상 · 올린 지 3년 이내)."""
+    parts = [f"조회수 {a['min_views']}만 이상" if a["min_views"] else "조회수 제한 없음"]
+    m = a["months"]
+    if m:
+        parts.append(f"올린 지 {m // 12}년 이내" if m % 12 == 0 else f"올린 지 {m}개월 이내")
+    if a["max_sec"]:
+        parts.append(f"{a['max_sec'] // 60}분 이하" if a["max_sec"] % 60 == 0 else f"{a['max_sec']}초 이하")
+    if a["korean_only"]:
+        parts.append("한국어 제목만")
+    if a["kind"] != "both":
+        parts.append({"story": "사연(이야기)만", "info": "정보(꿀팁)만"}[a["kind"]])
+    return " · ".join(parts)
+
+
+class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, CommandMixin, SettingsMixin):
+    NAV = [("home", "🏠  홈"), ("make", "🖼️  캐러셀 만들기"), ("auto", "      ⚡ 자동제작"), ("cookie", "🍪  쿠키작업"),
+           ("phone_up", "📤  폰 업로드"), ("pc_up", "🖥️  PC 업로드"), ("sched", "⏰  자동 시작"), ("phone", "📱  폰 연결"),
+           ("command", "💬  명령하기"), ("settings", "⚙️  설정")]
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("인스타 오토 스튜디오")
-        self.resize(1360, 900)
+        self.resize(1400, 920)
         self.s = load_settings()
-        self.rec_page = 0
+        if self.s.get("out_dir"):
+            pipeline.OUT = Path(self.s["out_dir"])
+        self.s["cookie_auto"] = False           # 쿠키작업은 프로그램을 끄면 같이 멈춘다 — 켤 때 새로 시작
+        self.migrate()
+        self.bg: list = []
+        self.busy = False
+        self.mk_mirrors: list = []
+        self.mk_done_jobs: list = []
+        self.ck_runs: dict = {}
+        self.ck_tests: set = set()
+        self.ck_queue: list = []
+        self.ck_day = ""
         self.stack = QStackedWidget()
         self.pages = {}
         self.make = self.build_make()
-        self.run_pg = self.build_progress()
-        self.result = self.build_result()
-        self.settings_pg = self.build_settings()
-        self.phone_pg = self.build_phone()
-        self.cookie_pg = self.build_cookie()
         self.auto_pg = self.build_auto()
+        self.cookie_pg = self.build_cookie()
         self.phone_up_pg = self.build_phone_up()
         self.pc_up_pg = self.build_pc_up()
-        self.sched_pg = self.build_sched()
+        self.phone_pg = self.build_phone()
         self.command_pg = self.build_command()
+        self.settings_pg = self.build_settings()
+        self.oneclick_pg = self.build_oneclick()
+        self.sched_pg = self.build_sched()
         self.home = self.build_home()
         self.pages = {"home": self.home, "make": self.make, "auto": self.auto_pg, "cookie": self.cookie_pg,
-                      "phone_up": self.phone_up_pg, "pc_up": self.pc_up_pg, "sched": self.sched_pg,
-                      "phone": self.phone_pg, "command": self.command_pg, "settings": self.settings_pg}
-        for w in list(self.pages.values()) + [self.run_pg, self.result]:
+                      "phone_up": self.phone_up_pg, "pc_up": self.pc_up_pg, "sched": self.sched_pg, "phone": self.phone_pg,
+                      "command": self.command_pg, "settings": self.settings_pg, "oneclick": self.oneclick_pg}
+        for w in self.pages.values():
             self.stack.addWidget(w)
         root = QWidget()
         h = QHBoxLayout(root)
@@ -287,7 +169,74 @@ class Main(QMainWindow):
         h.addWidget(self.sidebar())
         h.addWidget(self.stack, 1)
         self.setCentralWidget(root)
+        self.sched_status()
         self.nav_to("home")
+
+    def migrate(self):
+        """예전 설정을 새 화면 구조로 옮긴다 (한 번만)."""
+        s = self.s
+        s.setdefault("phones", {})
+        old = s.get("cookie", {}).get("phones", {})
+        if not s["phones"] and old:
+            for ser, p in old.items():
+                s["phones"][ser] = {"name": p.get("name") or ser, "pin": ""}
+        a = s.get("auto", {})
+        if a.get("v") != 2:
+            crit = (a.get("topics") or s.get("topic") or "").strip()
+            s["auto"] = dict(AUTO_DEFAULT, sites=list(community.SITES), criterion=crit or CRITERIA[0])
+        c = s.get("cookie", {})
+        if c.get("v") != 2:
+            on = {ser: {"on": bool(p.get("on", True))} for ser, p in c.get("phones", {}).items()}
+            fixed = c.get("fixed")
+            times = [t.strip() for t in fixed.split(",")] if isinstance(fixed, str) else list(fixed or [])
+            s["cookie"] = dict(v=2, phones=on, mode=c.get("mode", "random"), start="07:00", end="23:30", per_day=[2, 4],
+                               minutes=[18, 32], parallel=3, fixed=[t for t in times if re.fullmatch(r"\d{2}:\d{2}", t)])
+        if s.get("account") and not s.get("style", {}).get("channel"):     # 예전 «내 채널 이름»은 표지 채널 이름으로
+            s.setdefault("style", {})["channel"] = s["account"]
+        save_settings(s)
+
+    # ---------- 공용 ----------
+    def run_bg(self, fn, done=None, say=None):
+        """fn(say) 를 뒤에서 돌리고 결과를 done(결과) 로 받는다. 실패하면 say 로 알리고 done(None)."""
+        th = QThread()
+        wk = FnWorker(fn)
+        wk.moveToThread(th)
+        th.started.connect(wk.run)
+        log = Relay(say or (lambda m: None))
+        wk.log.connect(log.call)
+
+        def fin(res, err):
+            th.quit()
+            th.wait()
+            self.bg.remove(item)
+            if err and say:
+                say("❌ " + err)
+            if done:
+                done(None if err else res)
+        end = Relay(fin)
+        wk.done.connect(end.call)
+        item = (th, wk, log, end)
+        self.bg.append(item)
+        th.start()
+
+    def phone_name(self, serial: str) -> str:
+        return self.s.get("phones", {}).get(serial, {}).get("name") or serial
+
+    def phone_by_name(self, name: str) -> str | None:
+        name = str(name or "").strip()
+        for s, p in self.s.get("phones", {}).items():
+            if name and (name == p.get("name") or name in p.get("name", "") or name == s):
+                return s
+        return None
+
+    def topics(self) -> list[dict]:
+        return self.s.setdefault("topics", [])
+
+    def log_event(self, msg):
+        f = pipeline.DATA / "기록.txt"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
 
     # ---------- 왼쪽 메뉴 ----------
     def sidebar(self) -> QWidget:
@@ -304,7 +253,7 @@ class Main(QMainWindow):
         logo.setStyleSheet(f"background:{GRAD};color:white;border-radius:12px;font-size:20px;font-weight:900;")
         top.addWidget(logo)
         name = label("인스타\n오토 스튜디오", wrap=False)
-        name.setStyleSheet("font-size:15px;font-weight:800;line-height:110%;")
+        name.setStyleSheet("font-size:15px;font-weight:800;")
         top.addWidget(name, 1)
         v.addLayout(top)
         v.addSpacing(18)
@@ -317,12 +266,12 @@ class Main(QMainWindow):
             self.nav_btns[key] = b
             v.addWidget(b)
         v.addStretch(1)
-        one = QPushButton("🚀  원클릭\n만들기 → 올리기를 한 번에")
+        one = QPushButton("🚀  원클릭\n소재 찾기 → 만들기 → 업로드\n단추 한 번으로 끝까지")
         one.setObjectName("oneclick")
-        one.clicked.connect(self.open_oneclick)
+        one.clicked.connect(lambda: self.nav_to("oneclick"))
         v.addWidget(one)
         v.addSpacing(8)
-        self.upd_btn = QPushButton("⬇ 업데이트")
+        self.upd_btn = QPushButton("v" + updater.version())
         self.upd_btn.setObjectName("nav")
         self.upd_btn.clicked.connect(self.do_update)
         v.addWidget(self.upd_btn)
@@ -333,25 +282,14 @@ class Main(QMainWindow):
         w = self.pages.get(key)
         if w is None:
             return
-        if not self.go(w):
-            return
+        self.stack.setCurrentWidget(w)
         for k, b in self.nav_btns.items():
             b.setChecked(k == key)
-        hook = {"home": self.refresh_home, "cookie": self.open_cookie_refresh, "phone": self.open_phone_refresh,
-                "phone_up": self.pu_refresh, "pc_up": self.pc_refresh, "sched": self.sched_refresh}.get(key)
+        hook = {"home": self.refresh_home, "make": self.mk_gallery, "cookie": self.ck_refresh, "phone": self.ph_refresh,
+                "phone_up": self.pu_refresh, "pc_up": self.pc_refresh, "sched": self.sched_refresh, "oneclick": self.oc_refresh,
+                "auto": self.au_show_summary}.get(key)
         if hook:
             hook()
-
-    def go(self, w):
-        if self.stack.currentWidget() is self.run_pg and getattr(self, "busy", False) and w is not self.run_pg:
-            QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요. 끝날 때까지 기다려 주세요.")
-            return False
-        self.stack.setCurrentWidget(w)
-        if hasattr(self, "nav_btns"):
-            key = next((k for k, pw in self.pages.items() if pw is w), None)
-            for k, b in self.nav_btns.items():
-                b.setChecked(k == key)
-        return True
 
     # ---------- 홈 ----------
     def build_home(self):
@@ -362,7 +300,7 @@ class Main(QMainWindow):
         ht = QVBoxLayout()
         t1 = label("오늘도 연금처럼 꾸준히 💰", wrap=False)
         t1.setStyleSheet("font-size:26px;font-weight:900;")
-        t2 = label("캐러셀 만들기부터 계정 키우기, 업로드까지 여기서 한 번에 할 수 있어요.")
+        t2 = label("캐러셀 만들기부터 계정 키우기, 업로드까지 여기서 전부 할 수 있어요.")
         t2.setStyleSheet("font-size:16px;")
         ht.addWidget(t1)
         ht.addWidget(t2)
@@ -371,11 +309,11 @@ class Main(QMainWindow):
         go.setStyleSheet("QPushButton{background:white;color:#5B21B6;border:none;border-radius:12px;padding:12px 18px;font-weight:800;}")
         go.clicked.connect(lambda: self.nav_to("make"))
         hv.addWidget(go)
-        self.stat_labels = {}
+        self.stat_vals = {}
         stats = QHBoxLayout()
         stats.setSpacing(14)
-        for key, icon, name in (("ai", "🤖", "AI 연동"), ("kit", "🧰", "볼케이노킷"), ("phones", "📱", "등록된 폰"),
-                                ("made", "🖼", "만든 캐러셀")):
+        for key, icon, name in (("ai", "🤖", "AI 연동"), ("tools", "🧰", "필요한 도구"), ("phones", "📱", "등록한 폰"),
+                                ("made", "🖼️", "만든 캐러셀")):
             f = QFrame()
             f.setObjectName("stat")
             g = QHBoxLayout(f)
@@ -383,139 +321,149 @@ class Main(QMainWindow):
             ic = label(icon, wrap=False)
             ic.setStyleSheet("font-size:26px;")
             g.addWidget(ic)
-            col = QVBoxLayout()
-            col.addWidget(label(name, "small"))
+            c = QVBoxLayout()
+            c.addWidget(label(name, "small"))
             val = label("…", "h2")
-            col.addWidget(val)
-            g.addLayout(col, 1)
-            self.stat_labels[key] = val
+            c.addWidget(val)
+            g.addLayout(c, 1)
+            self.stat_vals[key] = val
             stats.addWidget(f, 1)
         self.check_box = QVBoxLayout()
         self.check_box.setSpacing(8)
+        self.check_title = label("시작하기 체크리스트", "h2")
         self.recent_grid = QGridLayout()
         self.recent_grid.setSpacing(10)
+        self.recent_grid.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         cols = QHBoxLayout()
         cols.setSpacing(16)
-        cols.addWidget(card(label("시작하기 체크리스트", "h2"), label("위에서부터 하나씩 하면 돼요. 끝난 일은 «완료»로 바뀌어요.", "small"),
+        cols.addWidget(card(self.check_title, label("위에서부터 하나씩 하면 돼요. 끝난 건 초록색으로 바뀌어요.", "small"),
                             self.check_box), 1)
         cols.addWidget(card(label("최근 만든 캐러셀", "h2"), self.recent_grid), 1)
         return page(hero, stats, cols)
 
+    def made_folders(self) -> list[Path]:
+        if not pipeline.OUT.is_dir():
+            return []
+        return sorted((p.parent for p in pipeline.OUT.glob("*/검사결과.json")), key=lambda p: p.stat().st_mtime, reverse=True)
+
     def refresh_home(self):
-        ai_ok, _ = ai.status()
-        kit_ok, _ = kit.ready()
-        try:
-            phones = [d for d in phone.devices() if d.state == "device"] if phone.adb_path() else []
-        except phone.PhoneError:
-            phones = []
-        made = sorted((p for p in pipeline.OUT.glob("*/검사결과.json")), key=lambda p: p.stat().st_mtime, reverse=True)
-        self.stat_labels["ai"].setText("연동됨" if ai_ok else "연동 필요")
-        self.stat_labels["kit"].setText("연결됨" if kit_ok else "꺼져 있음")
-        self.stat_labels["phones"].setText(f"{len(phones)}대")
-        self.stat_labels["made"].setText(f"{len(made)}편")
-        steps = [("필요한 도구 확인 (볼케이노킷)", kit_ok, "settings"), ("AI 연동 (클로드 코드)", ai_ok, "settings"),
+        def work(say):
+            return ai.status(), self.tools_status()
+        self.run_bg(work, self.home_show, lambda m: None)
+
+    def home_show(self, r):
+        if not r:
+            return
+        (ai_ok, _), tools = r
+        tools_ok = all(tools.values())
+        made = self.made_folders()
+        phones = self.s.get("phones", {})
+        for key, text, ok in (("ai", "연동됨" if ai_ok else "연동 필요", ai_ok), ("tools", "준비됨" if tools_ok else "설치 필요", tools_ok)):
+            self.stat_vals[key].setText(text)
+            self.stat_vals[key].setStyleSheet(f"color:{'#16A34A' if ok else '#DC2626'};")
+        self.stat_vals["phones"].setText(f"{len(phones)}대")
+        self.stat_vals["made"].setText(f"{len(made)}편")
+        steps = [("필요한 도구 설치", tools_ok, "settings"), ("AI 연동 (클로드 코드·코덱스)", ai_ok, "settings"),
                  ("첫 캐러셀 만들기", bool(made), "make"), ("폰 연결하고 등록하기", bool(phones), "phone"),
                  ("쿠키작업 2분 시험해 보기", bool(self.s.get("cookie_tested")), "cookie")]
-        while self.check_box.count():
-            w = self.check_box.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear(self.check_box)
+        done_all = all(ok for _, ok, _ in steps)
+        self.check_title.setText("준비가 다 됐습니다!" if done_all else "시작하기 체크리스트")
         for i, (name, ok, key) in enumerate(steps, 1):
-            b = QPushButton(("✅  " if ok else f"{i}.  ") + name + ("   완료" if ok else "   하러 가기 →"))
-            b.setObjectName("pick")
-            b.setStyleSheet("QPushButton{background:#ECFDF3;border:1px solid #BBF7D0;color:#166534;}" if ok else "")
-            b.clicked.connect(lambda _=False, k=key: self.nav_to(k))
-            self.check_box.addWidget(b)
-        if all(ok for _, ok, _ in steps):
-            done = QPushButton("🎉 준비가 다 됐습니다! — 🚀 원클릭으로 시작하기")
-            done.setObjectName("big")
-            done.clicked.connect(self.open_oneclick)
-            self.check_box.addWidget(done)
-        while self.recent_grid.count():
-            w = self.recent_grid.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        for i, m in enumerate(made[:6]):
-            thumb = next(iter(sorted(m.parent.glob("01_*.jpg"))), None)
-            if not thumb:
-                continue
-            b = QPushButton()
-            b.setFixedSize(132, 165)
-            b.setStyleSheet(f"QPushButton{{border:none;border-image:url('{thumb.as_posix()}') 0 0 0 0 stretch stretch;border-radius:10px;}}")
-            b.setToolTip(m.parent.name)
-            b.clicked.connect(lambda _=False, f=m.parent: self.show_result(f))
-            self.recent_grid.addWidget(b, i // 3, i % 3)
+            f = QFrame()
+            f.setObjectName("okrow" if ok else "prow")
+            h = QHBoxLayout(f)
+            h.addWidget(label("✓" if ok else str(i), "dot_ok" if ok else "dot_no", wrap=False))
+            h.addWidget(label(f"<b>{name}</b>"), 1)
+            if ok:
+                h.addWidget(label("완료", "small", wrap=False))
+            else:
+                b = button("하러 가기 →", lambda k=key: self.nav_to(k))
+                b.setObjectName("link")
+                h.addWidget(b)
+            self.check_box.addWidget(f)
+        if done_all:
+            self.check_box.addWidget(button("🚀 원클릭으로 시작하기", lambda: self.nav_to("oneclick"), "big"))
+        clear(self.recent_grid)
+        for i, folder in enumerate(made[:8]):
+            self.recent_grid.addWidget(self.thumb_btn(folder, 132), i // 4, i % 4)
         if not made:
             self.recent_grid.addWidget(label("아직 만든 캐러셀이 없어요.", "sub"), 0, 0)
 
-    # ---------- 만들기 ----------
+    def thumb_btn(self, folder: Path, w: int) -> QPushButton:
+        cover = next(iter(sorted(folder.glob("01*.jpg")) + sorted(folder.glob("01*.png"))), None)
+        b = QPushButton()
+        b.setFixedSize(w, int(w * 1.25))
+        if cover:
+            b.setStyleSheet(f"QPushButton{{border:none;border-image:url('{cover.as_posix()}') 0 0 0 0 stretch stretch;border-radius:10px;}}")
+        b.setToolTip(folder.name + " — 누르면 폴더가 열려요")
+        b.clicked.connect(lambda _=False, f=folder: open_folder(f))
+        return b
+
+    # ---------- 캐러셀 만들기 ----------
     def style_cfg(self) -> dict:
         st = self.s.setdefault("style", {})
-        for k, v in dict(render.DEFAULT_STYLE, slides=0, count=1).items():
+        for k, v in render.DEFAULT_STYLE.items():
             st.setdefault(k, v)
         return st
 
+    def design_name(self) -> str:
+        return render.DESIGNS.get(self.style_cfg()["design"], "")
+
     def build_make(self):
         st = self.style_cfg()
-        # 왼쪽: 무엇을 만들까요?
         self.link = QLineEdit()
-        self.link.setPlaceholderText("유튜브 쇼츠·영상 주소 / 뉴스 기사 주소 / 커뮤니티 글 주소 / 이슈 낱말")
-        self.account = QLineEdit(self.s["account"])
-        self.mk_count = QComboBox()
-        for n in range(1, 21):
-            self.mk_count.addItem(f"{n}편", n)
-        self.mk_count.setCurrentIndex(max(0, int(st.get("count") or 1) - 1))
-        self.mk_slides = QComboBox()
-        self.mk_slides.addItem("내용에 맞게 (5~10장)", 0)
-        for n in range(5, 11):
-            self.mk_slides.addItem(f"{n}장 (표지 포함)", n)
-        self.mk_slides.setCurrentIndex(max(0, self.mk_slides.findData(int(st.get("slides") or 0))))
-        self.face_big_btns = self.seg_row([("avoid", "피하기"), ("ok", "써도 됨")], st["face_big"], "face_big")
-        self.face_hide_btns = self.seg_row([("none", "안 함"), ("mosaic", "모자이크"), ("blur", "흐림")], st["face_hide"], "face_hide")
-        self.start = QPushButton("▶  만들기 시작")
-        self.start.setObjectName("big")
-        self.start.clicked.connect(self.begin)
-        comm = QPushButton("🔥 요즘 이슈 + 커뮤니티에서 고르기")
-        comm.setObjectName("soft")
-        comm.clicked.connect(lambda: self.nav_to("auto"))
+        self.link.setPlaceholderText("유튜브·기사 주소 또는 이슈 낱말")
+        self.mk_article = seg([("react", "커뮤니티 반응까지 찾아서"), ("as_is", "넣은 글 그대로")], self.s.get("article", "react"),
+                              lambda k: (self.s.update(article=k), save_settings(self.s)))
+        self.mk_count = small_edit(self.s.get("make_count", 1))
+        self.mk_count.editingFinished.connect(lambda: (self.s.update(make_count=num(self.mk_count.text(), 1, 1, 20)),
+                                                       self.mk_count.setText(str(self.s["make_count"])), save_settings(self.s)))
+        self.face_big = seg([("avoid", "피하기"), ("ok", "써도 됨")], st["face_big"], lambda k: self.set_style("face_big", k))
+        self.face_hide = seg([("none", "안 함"), ("mosaic", "모자이크"), ("blur", "흐림")], st["face_hide"], lambda k: self.set_style("face_hide", k))
+        self.face_help = label("", "small")
+        self.start = button("✨ 만들기 시작", self.mk_toggle, "big")
+        self.mk_sum = note("", "soft")
+        self.mk_sum.setOpenExternalLinks(False)
+        self.mk_sum.linkActivated.connect(lambda _k: self.nav_to("auto"))
         left = card(label("무엇을 만들까요?", "h2"),
-                    label("쓰고 싶은 소재를 직접 넣으세요. 비워 두면 «자동제작»에서 정한 조건으로 AI가 소재를 찾아요.", "small"),
-                    self.link, comm,
-                    self.pair_row("몇 편 만들까요?", self.mk_count, "몇 장으로?", self.mk_slides),
-                    label("내 채널 이름 (이름표)", "h3"), self.account,
+                    label("링크나 이슈 (선택 — 비우면 «자동제작»에서 정한 대로 AI가 소재를 찾아요)", "h3"), self.link,
+                    label("· 유튜브 쇼츠 주소 → 그 영상의 이야기로<br>· 뉴스 기사·웹 글 주소 → 그 글의 이슈로<br>"
+                          "· 주소가 아닌 낱말(사람 이름·사건 이름) → 그 이슈를 두고 커뮤니티에서 반응이 큰 이야기로", "small"),
+                    label("기사 주소일 때", "h3"), self.mk_article[0],
+                    label("· 커뮤니티 반응까지 찾아서 = 기사가 다루는 이슈의 <b>주 소재를 인터넷 전체에서 찾아, 그 안의 이야기</b>로 만들어요. "
+                          "여러 편을 적으면 이야기를 바꿔 가며 이어 만들어요.<br>· 넣은 글 그대로 = 기사 내용 그대로 1편", "small"),
+                    row(label("몇 편 만들까요?", "h3"), self.mk_count, label("편 (숫자를 적어요 · 1~20) · 처음엔 1편을 권해요", "small"), stretch=True),
                     label("사진 속 사람 얼굴  (누르면 바로 저장돼요)", "h2"),
-                    self.pair_row("얼굴 큰 장면", self.face_big_btns[0], "얼굴 가리기", self.face_hide_btns[0]),
-                    label("· 글과 상관없는 사람 얼굴이 크게 나온 장면은 고르지 않아요.\n"
-                          "· 모자이크·흐림은 사진에 나온 얼굴을 찾아서 전부 가려요. 옆얼굴·아주 작은 얼굴은 놓칠 수 있으니 올리기 전에 꼭 확인하세요.\n"
-                          "· 다음에 만드는 캐러셀부터 적용돼요.", "small"),
-                    self.start)
-
-        # 오른쪽: 디자인 고르기
+                    row(label("얼굴 큰 장면", "h3"), self.face_big[0], stretch=True),
+                    row(label("얼굴 가리기", "h3"), self.face_hide[0], stretch=True),
+                    self.face_help, self.start,
+                    label("한 편에 보통 5~15분 걸려요. 그동안 다른 일을 하셔도 돼요.", "small"), self.mk_sum)
+        # 오른쪽: 디자인 고르기 (만드는 동안엔 한 줄로 접힘) + 진행 상황
         self.dz_dir = pipeline.DATA / "미리보기"
         self.dz_tiles = {}
         grid = QGridLayout()
         grid.setSpacing(8)
         for i, (key, name) in enumerate(render.DESIGNS.items()):
-            b = QPushButton(name)
+            b = QToolButton()
+            b.setText(name)
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)     # 이름은 그림 아래 (옆에 두면 글이 잘림)
             b.setCheckable(True)
             b.setFixedSize(118, 172)
             b.setToolTip(render.DESIGN_HELP[key])
             b.clicked.connect(lambda _=False, k=key: self.set_style("design", k))
             self.dz_tiles[key] = b
             grid.addWidget(b, i // 5, i % 5)
-        grid_w = QWidget()
-        grid_w.setObjectName("plain")
-        grid_w.setLayout(grid)
         self.pv_cover, self.pv_body = QLabel(), QLabel()
         pv = QHBoxLayout()
         for lab, cap in ((self.pv_cover, "표지(첫 장)"), (self.pv_body, "내용 장")):
-            col = QVBoxLayout()
+            c = QVBoxLayout()
             lab.setFixedSize(216, 270)
-            col.addWidget(lab)
-            c = label(cap, "small")
-            c.setAlignment(Qt.AlignCenter)
-            col.addWidget(c)
-            pv.addLayout(col)
+            c.addWidget(lab)
+            cl = label(cap, "small")
+            cl.setAlignment(Qt.AlignCenter)
+            c.addWidget(cl)
+            pv.addLayout(c)
         pv.addStretch(1)
         self.dz_font = QComboBox()
         self.dz_font.addItem("이 디자인의 기본 글꼴", "")
@@ -525,7 +473,7 @@ class Main(QMainWindow):
         self.dz_font.currentIndexChanged.connect(lambda _: self.set_style("font", self.dz_font.currentData()))
         self.acc_row = self.swatches(list(render.ACCENTS.values()), "accent")
         self.bg_row = self.swatches([""] + [v for v in render.BGS.values() if v], "bg")
-        self.stroke_btns = self.seg_row([("none", "없음"), ("thin", "얇게"), ("thick", "굵게")], st["stroke"], "stroke")
+        self.stroke = seg([("none", "없음"), ("thin", "얇게"), ("thick", "굵게")], st["stroke"], lambda k: self.set_style("stroke", k))
         self.dz_channel = QLineEdit(st.get("channel", ""))
         self.dz_channel.setPlaceholderText("비우면 안 넣어요")
         self.dz_channel.editingFinished.connect(lambda: self.set_style("channel", self.dz_channel.text().strip()))
@@ -533,51 +481,74 @@ class Main(QMainWindow):
         self.dz_swipe.setPlaceholderText("비우면 안 넣어요")
         self.dz_swipe.editingFinished.connect(lambda: self.set_style("swipe", self.dz_swipe.text().strip()))
         self.dz_help = label("", "small")
-        right = card(label("🎨 디자인 고르기  10가지 · 누르면 바로 바뀌어요", "h2"), grid_w, pv,
-                     label("글꼴 (전부 상업용 무료 글꼴)", "h3"), self.dz_font,
-                     label("강조색", "h3"), self.acc_row, label("바탕색", "h3"), self.bg_row,
-                     label("글자 테두리 (흰 글자가 사진에 묻혀 안 읽힐 때)", "h3"), self.stroke_btns[0],
-                     self.pair_row("표지에 넣을 채널 이름 (비우면 안 넣어요)", self.dz_channel,
-                                   "표지 넘겨보기 문구 (비우면 안 넣어요)", self.dz_swipe),
-                     self.dz_help)
+        self.dz_body = col(self._wrap(grid), self._wrap(pv),
+                           label("글꼴 (전부 상업용 무료 글꼴)", "h3"), self.dz_font,
+                           label("강조색", "h3"), self.acc_row, label("바탕색", "h3"), self.bg_row,
+                           label("글자 테두리 (흰 글자가 사진에 묻혀 안 읽힐 때)", "h3"), self.stroke[0],
+                           label("표지에 넣을 채널 이름 (비우면 안 넣어요)", "h3"), self.dz_channel,
+                           label("표지 넘겨보기 문구 (비우면 안 넣어요)", "h3"), self.dz_swipe, self.dz_help, spacing=12)
+        self.dz_open = True
+        self.dz_head = label("", "h2")
+        self.dz_fold = button("접기 ▲", self.dz_toggle)
+        self.dz_fold.setObjectName("link")
+        design = card(row(self.dz_head, self.dz_fold, stretch=False), self.dz_body)
+        # 진행 상황
+        self.p_pct = label("", "h1", wrap=False)
+        self.p_pct.setStyleSheet(f"font-size:34px;font-weight:900;color:{G};")
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setTextVisible(False)
+        self.p_msg = label("", "sub")
+        self.p_clock = label("", "small", wrap=False)
+        self.step_row = QHBoxLayout()
+        self.step_labels = []
+        for s in pipeline.STEPS:
+            l = label(s, "small")
+            l.setAlignment(Qt.AlignCenter)
+            self.step_labels.append(l)
+            self.step_row.addWidget(l, 1)
+        self.p_log = term(220)
+        self.prog = card(row(label("진행 상황", "h2"), self.p_pct, stretch=False), self.bar, row(self.p_msg, self.p_clock, stretch=False),
+                         self._wrap(self.step_row), self.p_log)
+        self.prog.hide()
+        self.done_box = QVBoxLayout()
+        self.done_w = col()
+        self.done_w.layout().addLayout(self.done_box)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        right = col(design, self.prog, self.done_w, spacing=16)
         cols = QHBoxLayout()
         cols.setSpacing(16)
         cols.addWidget(left, 5)
         cols.addWidget(right, 6)
-        cols_w = QWidget()
-        cols_w.setObjectName("plain")
-        cols_w.setLayout(cols)
+        # 만든 캐러셀 갤러리
+        self.gal = QGridLayout()
+        self.gal.setSpacing(12)
+        self.gal.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        gallery = card(row(label("만든 캐러셀", "h2"), button("📁 결과물 폴더 열기", lambda: open_folder(pipeline.OUT)),
+                           button("↻ 새로고침", self.mk_gallery), stretch=False),
+                       label("올리기 전에 꼭 한 번 읽어 보세요 (사람 이름·숫자·사진). 그림을 누르면 그 캐러셀 폴더가 열려요.", "small"),
+                       self.gal)
         QTimer.singleShot(200, self.refresh_design)
-        return page(label("캐러셀 만들기", "h1"),
-                    label("소재를 넣고 디자인을 고른 뒤 «만들기 시작»을 누르세요. 한 편에 보통 15~30분 걸려요.", "sub"), cols_w)
+        self.face_text()
+        self.mk_summary()
+        return page(label("🖼️ 캐러셀 만들기", "h1"),
+                    label("소재를 넣고 디자인을 고른 뒤 «만들기 시작»을 누르세요. 칸을 비우면 «자동제작»에서 정한 대로 AI가 소재를 찾아요.", "sub"),
+                    cols, gallery)
 
-    def pair_row(self, a_lab, a, b_lab, b):
-        g = QGridLayout()
-        g.addWidget(label(a_lab, "h3"), 0, 0)
-        g.addWidget(label(b_lab, "h3"), 0, 1)
-        g.addWidget(a, 1, 0)
-        g.addWidget(b, 1, 1)
+    @staticmethod
+    def _wrap(layout) -> QWidget:
         w = QWidget()
         w.setObjectName("plain")
-        w.setLayout(g)
+        w.setLayout(layout)
         return w
 
-    def seg_row(self, items, cur, key):
-        w = QWidget()
-        w.setObjectName("plain")
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(6)
-        btns = {}
-        for k, t in items:
-            b = QPushButton(t)
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.setChecked(k == cur)
-            b.clicked.connect(lambda _=False, kk=k: self.set_style(key, kk))
-            btns[k] = b
-            h.addWidget(b)
-        return w, btns
+    def dz_toggle(self, show: bool | None = None):
+        vis = (not self.dz_open) if show is None else show
+        self.dz_open = vis
+        self.dz_body.setVisible(vis)
+        self.dz_fold.setText("접기 ▲" if vis else "디자인·색·글꼴 바꾸기 ▾")
+        self.dz_head.setText("🎨 디자인 고르기  10가지 · 누르면 바로 바뀌어요" if vis else f"🎨 디자인: {self.design_name()}")
 
     def swatches(self, colors, key):
         w = QWidget()
@@ -589,7 +560,6 @@ class Main(QMainWindow):
             b = QPushButton("기본" if not c else "")
             b.setFixedSize(64 if not c else 44, 44)
             b.setProperty("val", c)
-            b.setStyleSheet(f"QPushButton{{background:{c or 'white'};border:2px solid #D5D8E1;border-radius:10px;padding:0;font-size:14px;}}")
             b.clicked.connect(lambda _=False, v=c: self.set_style(key, v))
             h.addWidget(b)
         plus = QPushButton("+")
@@ -609,16 +579,46 @@ class Main(QMainWindow):
         st = self.style_cfg()
         st[key] = val
         save_settings(self.s)
-        btns = {"face_big": self.face_big_btns[1], "face_hide": self.face_hide_btns[1], "stroke": self.stroke_btns[1]}.get(key)
+        btns = {"face_big": self.face_big[1], "face_hide": self.face_hide[1], "stroke": self.stroke[1]}.get(key)
         if btns:
             for k, b in btns.items():
                 b.setChecked(k == val)
         if key in ("face_big", "face_hide"):
+            self.face_text()
             return
         self.refresh_design(tiles=key in ("accent", "bg"))
 
+    def face_text(self):
+        st = self.style_cfg()
+        lines = []
+        if st["face_big"] == "avoid":
+            lines.append("· 글과 상관없는 사람 얼굴이 크게 나온 장면은 고르지 않아요. (이야기 주인공은 괜찮아요)")
+        else:
+            lines.append("· 얼굴이 크게 나와도 글과 어울리면 써요.")
+        if st["face_hide"] == "none":
+            lines.append("· 얼굴은 가리지 않고 그대로 나와요.")
+        else:
+            how = "모자이크" if st["face_hide"] == "mosaic" else "흐리게"
+            lines.append(f"· 사진에 나온 얼굴을 찾아서 <b>전부 {how}</b> 해요(주인공 포함). ⚠️ 옆얼굴·아주 작은 얼굴은 놓칠 수 있으니 "
+                         "올리기 전에 꼭 확인하세요.")
+        lines.append("· 다음에 만드는 캐러셀부터 적용돼요.")
+        self.face_help.setText("<br>".join(lines))
+        if hasattr(self, "mk_sum"):
+            self.mk_summary()
+
     def refresh_design(self, tiles=True):
         st = self.style_cfg()
+        self.dz_font.blockSignals(True)
+        self.dz_font.setCurrentIndex(max(0, self.dz_font.findData(st.get("font", ""))))
+        self.dz_font.blockSignals(False)
+        self.dz_channel.setText(st.get("channel", ""))
+        self.dz_swipe.setText(st.get("swipe", ""))
+        for k, b in self.stroke[1].items():
+            b.setChecked(k == st["stroke"])
+        for k, b in self.face_big[1].items():
+            b.setChecked(k == st["face_big"])
+        for k, b in self.face_hide[1].items():
+            b.setChecked(k == st["face_hide"])
         try:
             if tiles or not getattr(self, "dz_tiles_ready", False):
                 for k, path in preview.tiles(st, self.dz_dir).items():
@@ -626,265 +626,143 @@ class Main(QMainWindow):
                     b.setIcon(QIcon(str(path)))
                     b.setIconSize(QSize(104, 130))
                 self.dz_tiles_ready = True
-            pa, pb = preview.draw(st, self.dz_dir, st.get("channel") or self.s.get("account", ""))
-        except Exception as exc:  # 미리보기 실패는 만들기를 막지 않는다
+            pa, pb = preview.draw(st, self.dz_dir, st.get("channel", ""))
+        except (OSError, ValueError, render.LayoutError) as exc:   # 미리보기 실패는 만들기를 막지 않는다 — 화면에 알린다
             self.dz_help.setText("미리보기를 그리지 못했어요: " + str(exc))
             return
         for k, b in self.dz_tiles.items():
             b.setChecked(k == st["design"])
-            b.setStyleSheet(f"QPushButton{{padding:4px;font-size:14px;}} QPushButton:checked{{border:3px solid {G};background:#F3EEFF;}}")
+            b.setStyleSheet(f"QToolButton{{padding:4px;font-size:14px;background:white;border:1px solid #D5D8E1;border-radius:10px;}} QToolButton:checked{{border:3px solid {G};background:#F3EEFF;}}")
         self.pv_cover.setPixmap(QPixmap(str(pa)).scaled(216, 270, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         self.pv_body.setPixmap(QPixmap(str(pb)).scaled(216, 270, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        for row, key in ((self.acc_row, "accent"), (self.bg_row, "bg")):
-            for b in row.findChildren(QPushButton):
+        for r, key in ((self.acc_row, "accent"), (self.bg_row, "bg")):
+            for b in r.findChildren(QPushButton):
                 v = b.property("val")
                 if v is None:
                     continue
                 sel = (v or "") == (st.get(key) or "")
                 b.setStyleSheet(f"QPushButton{{background:{v or 'white'};border:{3 if sel else 2}px solid {G if sel else '#D5D8E1'};"
                                 "border-radius:10px;padding:0;font-size:14px;}")
-        self.dz_help.setText(f"지금 고른 디자인: {render.DESIGNS[st['design']]} — {render.DESIGN_HELP[st['design']]}. "
-                             "다음에 만드는 캐러셀부터 이 모양으로 나와요 (이미 만든 건 안 바뀌어요).")
+        self.dz_help.setText(f"지금 고른 디자인: {render.DESIGNS[st['design']]} — {render.DESIGN_HELP[st['design']]}")
+        self.dz_toggle(self.dz_open)
+        self.mk_summary()
 
-    # ---------- 자동제작 ----------
-    def auto_cfg(self) -> dict:
-        a = self.s.setdefault("auto", {})
-        a.setdefault("mode", "topic")                  # topic: 주제로 유튜브 뉴스 · issue: 요즘 이슈 + 커뮤니티
-        a.setdefault("topics", self.s.get("topic", ""))
-        a.setdefault("min_views", 10000)
-        a.setdefault("months", 3)
-        a.setdefault("max_len", 15)
-        a.setdefault("exclude", "")
-        a.setdefault("sites", list(community.SITES))
-        a.setdefault("per_site", 8)
-        return a
+    def ai_line(self) -> str:
+        a = self.s.get("ai", {})
+        eng = ai.ENGINES.get(a.get("engine", "claude"), "클로드 코드")
+        model = dict(ai.MODELS.get(a.get("engine", "claude"), [])).get(a.get("model", ""), "기본")
+        return f"{eng}(구독) {model.split(' —')[0]}"
 
-    def build_auto(self):
-        a = self.auto_cfg()
-        self.au_mode = self.seg_row2([("topic", "📺 주제로 찾기 (유튜브 뉴스)"), ("issue", "🔥 요즘 이슈 + 커뮤니티")], a["mode"],
-                                     lambda k: self.au_set_mode(k))
-        self.au_topics = QLineEdit(a["topics"])
-        self.au_topics.setPlaceholderText("예: 생활 정보, 보이스피싱, 건강 (쉼표로 여러 개 · 편마다 돌아가며 써요)")
-        self.au_views = QLineEdit(str(a["min_views"]))
-        self.au_months = QLineEdit(str(a["months"]))
-        self.au_len = QLineEdit(str(a["max_len"]))
-        self.au_ex = QLineEdit(a["exclude"])
-        self.au_ex.setPlaceholderText("이 낱말이 들어간 소재는 빼요 (쉼표로)")
-        self.topic_box = card(label("① 어떤 소재를 찾을까요?", "h2"), self.au_topics,
-                              label("② 찾아올 영상 조건  (링크를 직접 넣어 만드는 편에는 적용하지 않아요)", "h2"),
-                              self.pair_row("최소 조회수", self.au_views, "최근 몇 개월 안", self.au_months),
-                              self.pair_row("영상 최대 길이(분)", self.au_len, "빼고 싶은 낱말", self.au_ex))
-        # 커뮤니티
-        self.au_site_chk = {}
-        sg = QGridLayout()
-        for i, name in enumerate(community.SITES):
-            c = QCheckBox(name)
-            c.setChecked(name in a["sites"])
-            self.au_site_chk[name] = c
-            sg.addWidget(c, i // 5, i % 5)
-        sg_w = QWidget()
-        sg_w.setObjectName("plain")
-        sg_w.setLayout(sg)
-        self.au_list = QVBoxLayout()
-        self.au_list.setSpacing(6)
-        self.au_msg = label("«인기글 불러오기»를 누르면 지금 커뮤니티에서 뜨는 글을 모아 와요 (볼케이노킷 크롬 사용, 1~2분).", "small")
-        load = QPushButton("↻ 인기글 불러오기")
-        load.clicked.connect(self.au_load_issue)
-        self.issue_box = card(label("국내 커뮤니티 인기글", "h2"),
-                              label("커뮤니티 글은 사실이 아닐 수 있어서, 만들 때 같은 소식을 다룬 기사로 한 번 더 확인해요.", "small"),
-                              sg_w, load, self.au_msg, self.au_list)
-        # 만드는 모양 · 이대로 만들기
-        save = QPushButton("저장")
-        save.clicked.connect(self.au_save)
-        go = QPushButton("⚡ 이대로 만들기")
-        go.setObjectName("big")
-        go.clicked.connect(self.au_go)
-        bottom = card(label("③ 만드는 모양", "h2"),
-                      label("디자인·장수·얼굴 처리는 «캐러셀 만들기» 화면에서 고른 그대로 써요. 링크를 넣어 만들 때도 똑같이 적용돼요.", "small"),
-                      label("④ 이대로 만들기", "h2"),
-                      label("«캐러셀 만들기»에서 고른 편수만큼, 안 쓴 소재를 골라 차례로 만들어요.", "small"), save, go)
-        self.au_set_mode(a["mode"], save=False)
-        return page(label("⚡ 자동제작", "h1"), label("AI가 소재를 알아서 찾아 만들어요. 찾는 방법을 고르세요.", "sub"),
-                    self.au_mode[0], self.topic_box, self.issue_box, bottom)
+    def mk_summary(self):
+        a, st = self.auto_cfg(), self.style_cfg()
+        n = a["slides"]
+        where = f"🎯 소재: {a['criterion']}<br>🔎 찾는 조건: {cond_text(a)}" if a["mode"] == "youtube" else \
+            f"🎯 소재: 요즘 이슈 + 커뮤니티 · «{a['custom'] or a['field']}»"
+        self.mk_sum.setText(f"🤖 AI: {self.ai_line()}<br>📄 {n}장 (썸네일 1 + 내용 {n - 1}) · 어그로로 "
+                            f"{'숨기기' if a['hook'] == 'hide' else '요약'}<br>🎨 디자인: {self.design_name()} (오른쪽에서 골라요)<br>"
+                            f"{where}<br>📁 {pipeline.OUT}<br>"
+                            "<a href='auto' style='color:#7C3AED;font-weight:700;'>⚡ 자동제작에서 바꾸기 →</a>")
 
-    def seg_row2(self, items, cur, fn):
-        w = QWidget()
-        w.setObjectName("plain")
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        btns = {}
-        for k, t in items:
-            b = QPushButton(t)
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.setChecked(k == cur)
-            b.clicked.connect(lambda _=False, kk=k: fn(kk))
-            btns[k] = b
-            h.addWidget(b)
-        return w, btns
+    # ---------- 만들기 진행 ----------
+    def job_style(self, topic: str = "") -> dict:
+        """만들 때 쓸 설정 = 지금 자동제작 ①~③ + 디자인 (주제를 고르면 그 주제에 저장해 둔 것)."""
+        a, st = dict(self.auto_cfg()), dict(self.style_cfg())
+        t = next((x for x in self.topics() if x["name"] == topic), None) if topic else None
+        if t:
+            a.update(t.get("auto", {}))
+            st.update(t.get("style", {}))
+        find = {"how": "issue" if a["mode"] == "issue" else "youtube", "criterion": a["criterion"], "min_views": a["min_views"] * 10000,
+                "months": a["months"], "max_sec": a["max_sec"], "korean_only": a["korean_only"], "exclude": a["exclude"],
+                "kind": a["kind"], "tags": a["tags"], "field": a["field"], "custom": a["custom"], "sites": a["sites"]}
+        return dict(st, slides=a["slides"], hook=a["hook"], rules=list(self.rules()), find=find)
 
-    def au_set_mode(self, k, save=True):
-        for kk, b in self.au_mode[1].items():
-            b.setChecked(kk == k)
-        self.topic_box.setVisible(k == "topic")
-        self.issue_box.setVisible(k == "issue")
-        if save:
-            self.auto_cfg()["mode"] = k
-            save_settings(self.s)
-
-    def au_save(self, quiet=False):
-        a = self.auto_cfg()
-
-        def num(w, d):
-            try:
-                return max(0, int(float(w.text().replace(",", ""))))
-            except ValueError:
-                return d
-        a.update(topics=self.au_topics.text().strip(), min_views=num(self.au_views, 10000), months=num(self.au_months, 3),
-                 max_len=num(self.au_len, 15), exclude=self.au_ex.text().strip(),
-                 sites=[n for n, c in self.au_site_chk.items() if c.isChecked()])
-        save_settings(self.s)
-        if not quiet:
-            QMessageBox.information(self, "자동제작", "저장했어요.")
-
-    def au_load_issue(self):
-        self.au_save(quiet=True)
-        a = self.auto_cfg()
-        if getattr(self, "au_busy", False):
+    def mk_toggle(self):
+        if self.busy:
+            self.mk_stop()
             return
-        self.au_busy = True
-        self.au_msg.setText("커뮤니티 인기글을 모으는 중… (1~2분)")
-        ex = [w.strip() for w in a["exclude"].split(",") if w.strip()]
-        self.au_th = QThread()
-        self.au_wk = FnWorker(lambda say: community.hot(a["sites"], a["per_site"], ex, say))
-        self.au_wk.moveToThread(self.au_th)
-        self.au_th.started.connect(self.au_wk.run)
-        self.au_wk.log.connect(self.au_msg.setText)
-        self.au_wk.done.connect(self.au_got_issue)
-        self.au_th.start()
-
-    def au_got_issue(self, rows, err):
-        self.au_th.quit()
-        self.au_th.wait()
-        self.au_busy = False
-        while self.au_list.count():
-            w = self.au_list.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        if err:
-            self.au_msg.setText("❌ 못 불러왔어요: " + err)
-            return
-        rows = [r for r in rows if not pipeline.used_before(community.post_id(r["url"]), r["title"])]
-        self.au_rows = rows
-        self.au_msg.setText(f"{len(rows)}개를 모았어요. 만들 글을 누르면 바로 만들기 시작해요.")
-        for r in rows:
-            b = QPushButton(f"[{r['site']}]  {r['title'][:60]}")
-            b.setObjectName("pick")
-            b.clicked.connect(lambda _=False, u=r["url"]: self.begin(u, 1))
-            self.au_list.addWidget(b)
-
-    def au_go(self):
-        self.au_save(quiet=True)
-        a = self.auto_cfg()
-        if a["mode"] == "issue":
-            rows = getattr(self, "au_rows", [])
-            if not rows:
-                QMessageBox.information(self, "자동제작", "먼저 «인기글 불러오기»를 눌러 주세요.")
+        src = self.link.text().strip()
+        n = num(self.mk_count.text(), 1, 1, 20)
+        job = {"src": src, "topic": "", "phone": ""}
+        if src and re.search(r"youtu\.?be", src):
+            n = 1                                   # 유튜브 주소는 그 영상 이야기 1편
+        elif src.startswith("http"):
+            if self.s.get("article", "react") == "as_is":
+                n = 1
+            else:
+                job.update(src="", find={"how": "issue", "custom": src, "react": True, "field": "", "sites": list(community.SITES)})
+        elif src:
+            job.update(src="", find={"how": "issue", "custom": src, "react": True, "field": "",
+                                     "sites": self.auto_cfg()["sites"] or list(community.SITES)})
+        else:
+            a = self.auto_cfg()
+            if a["mode"] == "youtube" and not a["criterion"].strip():
+                QMessageBox.information(self, "소재 필요", "소재를 넣거나, «자동제작»에서 찾을 소재(소재 기준)를 먼저 정해 주세요.")
                 return
-            n = self.mk_count.currentData() or 1
-            self.mk_slides_sync()
-            self.mk_jobs_from(list(r["url"] for r in rows[:n]))
-            return
-        if not a["topics"]:
-            QMessageBox.information(self, "자동제작", "① 어떤 소재를 찾을지 적어 주세요.")
-            return
-        self.begin("")
+        self.mk_jobs_from([dict(job) for _ in range(n)])
 
-    def mk_slides_sync(self):
-        st = self.style_cfg()
-        st["slides"] = self.mk_slides.currentData() or 0
-        save_settings(self.s)
+    def make_auto(self, count: int, topic: str = "", show: bool = True) -> tuple[bool, str]:
+        """자동제작 설정(또는 저장한 주제)으로 count 편 만들기 — 자동 시작·명령하기·자동제작 화면이 부른다."""
+        a = self.auto_cfg()
+        if not topic and a["mode"] == "youtube" and not a["criterion"].strip():
+            return False, "«자동제작»에서 소재 기준을 먼저 적어 주세요"
+        return self.mk_jobs_from([{"src": "", "topic": topic, "phone": ""} for _ in range(max(1, count))], show=show)
 
-    def mk_jobs_from(self, urls, after=None):
-        if getattr(self, "busy", False):
-            QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요.")
-            return
-        self.mk_jobs, self.mk_done, self.mk_fail, self.mk_after = list(urls), [], [], after
+    def mk_jobs_from(self, jobs: list, after=None, show: bool = True) -> tuple[bool, str]:
+        if self.busy:
+            return False, "캐러셀 만들기가 이미 돌고 있어요"
+        self.mk_jobs, self.mk_total = list(jobs), len(jobs)
+        self.mk_done, self.mk_fail, self.mk_done_jobs, self.mk_after = [], [], [], after
+        self.p_log.clear()
+        clear(self.done_box)
+        if show:
+            self.nav_to("make")
         self.next_job()
+        return True, f"캐러셀 {len(jobs)}편 만들기"
 
-    # ---------- 진행 ----------
-    def build_progress(self):
-        self.p_title = label("캐러셀을 만들고 있어요", "h1")
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setFormat("%p%")
-        self.p_msg = label("", "h2")
-        self.p_clock = label("", "sub")
-        self.step_labels = []
-        steps = QVBoxLayout()
-        for i, s in enumerate(pipeline.STEPS):
-            l = label(f"○  {i + 1}단계 · {s}")
-            l.setStyleSheet("font-size:24px;color:#6B7280;background:white;")
-            self.step_labels.append(l)
-            steps.addWidget(l)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.tick)
-        note = label("창을 닫지 마세요. 멈춘 것처럼 보여도 위의 «지난 시간» 시계가 움직이면 정상으로 일하는 중이에요.", "sub")
-        return page(self.p_title, card(self.bar, self.p_msg, self.p_clock), card(steps), note)
+    def mk_stop(self):
+        if getattr(self, "wk", None):
+            self.wk.halt = True
+        self.mk_jobs = []
+        self.p_msg.setText("멈추는 중… (지금 하던 일이 끝나는 대로 멈춰요)")
 
-    def begin(self, url: str | None = None, count: int | None = None, after=None):
-        """만들기 시작. url 이 비면 자동제작 조건(주제)으로 소재를 찾는다. count 편을 차례로 만든다."""
-        if getattr(self, "busy", False):
-            QMessageBox.information(self, "만드는 중", "지금 만드는 중이에요. 끝난 뒤 다시 눌러 주세요.")
-            return
-        st = self.style_cfg()
-        st["slides"] = self.mk_slides.currentData() or 0
-        st["count"] = self.mk_count.currentData() or 1
-        self.s["account"] = self.account.text().strip() or self.s["account"]
-        save_settings(self.s)
-        src = (url if url is not None else self.link.text()).strip()
-        if not src:
-            src = self.auto_topic()
-            if not src:
-                QMessageBox.information(self, "소재 필요", "소재를 넣거나, «자동제작»에서 찾을 소재(주제)를 먼저 정해 주세요.")
-                return
-        n = count or (1 if src.startswith("http") else st["count"])
-        self.mk_jobs = [src] * n
-        self.mk_done, self.mk_fail, self.mk_after = [], [], after
-        self.next_job()
-
-    def auto_topic(self) -> str:
-        a = self.s.get("auto", {})
-        words = [w.strip() for w in (a.get("topics") or self.s.get("topic", "")).split(",") if w.strip()]
-        if not words:
-            return ""
-        i = self.s.get("auto_i", 0) % len(words)
-        self.s["auto_i"] = i + 1
-        return words[i]
+    def set_busy(self, on: bool):
+        self.busy = on
+        for b, idle in ((self.start, "✨ 만들기 시작"), (self.au_go_btn, "✨ 자동으로 만들기 시작")):
+            b.setText("■ 멈추기" if on else idle)
+            b.setObjectName("stop" if on else "big")
+            b.setStyleSheet("")
+        self.au_go_note.setText("지금 만드는 중이에요. «■ 멈추기»를 누르면 멈춰요(만들던 편은 저장하지 않아요)." if on else "")
+        self.prog.setVisible(True)
+        self.dz_toggle(not on)
 
     def next_job(self):
         if not self.mk_jobs:
-            self.busy = False
+            self.set_busy(False)
             self.timer.stop()
-            if self.mk_after:
-                self.mk_after(self.mk_done, self.mk_fail)
-            elif self.mk_done:
-                self.show_result(Path(self.mk_done[-1]))
+            self.mk_gallery()
+            after, self.mk_after = self.mk_after, None
+            if after:
+                after(self.mk_done, self.mk_fail)
             return
-        src = self.mk_jobs.pop(0)
-        total = len(self.mk_done) + len(self.mk_fail) + len(self.mk_jobs) + 1
-        self.p_title.setText(f"캐러셀을 만들고 있어요 ({len(self.mk_done) + len(self.mk_fail) + 1}/{total}편)")
-        self.busy = True
+        job = self.mk_jobs.pop(0)
+        k = len(self.mk_done) + len(self.mk_fail) + 1
+        self.mk_k = k
+        self.set_busy(True)
         self.bar.setValue(0)
-        self.p_msg.setText("시작하는 중…")
-        self.t0 = self.last = time.time()
+        self.t0 = self.t_step = time.time()
+        self.cur_step = -1
         self.timer.start(1000)
+        style = self.job_style(job.get("topic", ""))
+        if job.get("find"):
+            style["find"] = dict(style["find"], **job["find"])
+        self.p_say(f"── {k}/{self.mk_total}편째 시작" + (f" · 주제 📚 {job['topic']}" if job.get("topic") else ""))
+        if not job["src"] and style["find"]["how"] == "youtube" and not job.get("find"):
+            a = style["find"]
+            self.p_say(f"🎯 이런 소재를 찾을게요: {a['criterion']}")
         self.on_progress(0, 0, "시작하는 중…")
-        self.stack.setCurrentWidget(self.run_pg)
+        self.cur_job = job
         self.th = QThread()
-        a = self.auto_cfg()
-        style = dict(self.style_cfg(), min_views=a["min_views"], months=a["months"], max_len=a["max_len"], exclude=a["exclude"])
-        self.wk = Worker(src, self.s["account"], style)
+        self.wk = Worker(job["src"], style.get("channel", ""), style)
         self.wk.moveToThread(self.th)
         self.th.started.connect(self.wk.run)
         self.wk.progress.connect(self.on_progress)
@@ -894,75 +772,112 @@ class Main(QMainWindow):
         self.wk.failed.connect(self.th.quit)
         self.th.start()
 
+    def p_say(self, msg: str):
+        color = "#22C55E" if ("✅" in msg or "통과" in msg or "완성" in msg) else ("#F87171" if "❌" in msg else "")
+        safe = (stamp() + msg).replace("&", "&amp;").replace("<", "&lt;")
+        self.p_log.appendHtml(f'<span style="color:{color}">{safe}</span>' if color else safe)
+
     def tick(self):
-        e = int(time.time() - self.t0)
-        quiet = int(time.time() - self.last)
-        extra = f"  ·  이 작업 {quiet}초째 진행 중" if quiet >= 10 else ""
-        self.p_clock.setText(f"⏱ 지난 시간 {e // 60}분 {e % 60:02d}초{extra}")
+        e = int(time.time() - self.t_step)
+        self.p_clock.setText(f"⏱ {e // 60}분 {e % 60:02d}초 지남" if e >= 60 else f"⏱ {e}초 지남")
 
     def on_progress(self, step, pct, msg):
-        self.last = time.time()
+        if step != self.cur_step:
+            self.cur_step, self.t_step = step, time.time()
+        if msg and msg != getattr(self, "last_msg", ""):
+            self.last_msg = msg
+            self.p_say(msg)
         self.bar.setValue(pct)
-        self.p_msg.setText(msg)
+        self.p_pct.setText(f"약 {pct}%")
+        name = pipeline.STEPS[min(step, len(pipeline.STEPS) - 1)]
+        self.p_msg.setText(f"지금: <b>{name}</b> 하는 중 ({msg})")
         for i, l in enumerate(self.step_labels):
-            name = pipeline.STEPS[i]
             if i < step:
-                l.setText(f"✔  {i + 1}단계 · {name}  — 끝")
-                l.setStyleSheet(f"font-size:24px;color:{G};font-weight:700;background:white;")
+                l.setStyleSheet(f"background:#DCFCE7;color:#166534;border-radius:8px;padding:6px;font-weight:700;")
             elif i == step:
-                l.setText(f"▶  {i + 1}단계 · {name}  — 지금 하는 중")
-                l.setStyleSheet("font-size:24px;color:#111827;font-weight:900;background:white;")
+                l.setStyleSheet(f"background:{GRAD};color:white;border-radius:8px;padding:6px;font-weight:900;")
             else:
-                l.setText(f"○  {i + 1}단계 · {name}")
-                l.setStyleSheet("font-size:24px;color:#6B7280;background:white;")
+                l.setStyleSheet("background:#ECEEF4;color:#6B7280;border-radius:8px;padding:6px;")
+        line = f"{self.mk_total}편 중 {self.mk_k}편째 · 지금: {msg}"
+        for bar, lab in self.mk_mirrors:
+            bar.setValue(pct)
+            lab.setText(line)
 
     def on_fail(self, msg):
         self.mk_fail.append(msg)
+        self.p_say("❌ " + msg)
         self.log_event("만들기 실패: " + msg)
-        if self.mk_jobs or self.mk_after:
-            return QTimer.singleShot(500, self.next_job)
-        self.busy = False
-        self.timer.stop()
-        QMessageBox.warning(self, "만들지 못했어요", "만들다가 멈췄어요.\n\n이유: " + msg)
-        self.go(self.make)
+        QTimer.singleShot(500, self.next_job)
 
     def on_done(self, folder):
         self.mk_done.append(folder)
+        self.mk_done_jobs.append((folder, self.cur_job))
         self.log_event("만들기 완료: " + Path(folder).name)
-        self.on_progress(len(pipeline.STEPS), 100, "다 만들었어요!")
+        self.on_progress(len(pipeline.STEPS), 100, "다 됐어요!")
+        self.p_say(f"✅ 저장: {Path(folder).name}")
+        self.show_done(Path(folder))
         QTimer.singleShot(500, self.next_job)
 
-    def log_event(self, msg):
-        LOG = pipeline.DATA / "기록.txt"
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    def show_done(self, folder: Path):
+        """완성 카드 — 표지 · 표지 문구 · 본문 앞 3줄 · 이 편의 소재 종류."""
+        try:
+            meta = json.loads((folder / "검사결과.json").read_text("utf-8"))
+        except (OSError, ValueError) as exc:
+            self.p_say(f"❌ 완성 정보를 못 읽었어요: {exc}")
+            return
+        sc = meta.get("script", {})
+        f = QFrame()
+        f.setObjectName("bundle")
+        h = QHBoxLayout(f)
+        h.addWidget(self.thumb_btn(folder, 150))
+        v = QVBoxLayout()
+        warn = " · ⚠️ 확인할 곳이 남았어요 («확인할 곳.txt»)" if meta.get("remaining") else ""
+        v.addWidget(label(f"<b>✅ 완성!</b>{warn}", "h2"))
+        v.addWidget(label(" ".join(sc.get("title_lines") or []), "h3"))
+        v.addWidget(label("<br>".join(s["text"].replace("\n", " ") for s in (sc.get("slides") or [])[:3]), "small"))
+        kind = (sc.get("kind") or "").strip()
+        if kind:
+            v.addWidget(note(f"🎯 이 편의 소재 종류: <b>{kind}</b><br>이런 소재가 마음에 들면, 앞으로 AI가 이런 종류를 찾아오게 할 수 있어요.", "soft"))
+            v.addWidget(button("앞으로 이런 소재로 찾기", lambda k=kind: self.use_kind(k)))
+        v.addWidget(row(button("📁 폴더 열기", lambda: open_folder(folder)), button("✏️ 표지 고치기 (글·사진)", lambda: self.edit_cover(folder)),
+                        stretch=True))
+        h.addLayout(v, 1)
+        self.done_box.insertWidget(0, f)
 
-    # ---------- 결과 ----------
-    def build_result(self):
-        self.r_banner = label("", "h2")
-        self.r_banner.setStyleSheet(f"background:#DCFCE7;border:3px solid {G};border-radius:18px;padding:20px;color:#14532D;font-size:28px;font-weight:900;")
-        self.r_title = label("", "h1")
-        self.r_grid = QGridLayout()
-        self.r_grid.setSpacing(14)
-        btns = QHBoxLayout()
-        b1 = QPushButton("폴더 열기")
-        b1.setObjectName("big")
-        b1.clicked.connect(lambda: open_folder(self.r_folder))
-        b2 = QPushButton("새로 만들기")
-        b2.clicked.connect(lambda: (self.link.clear(), self.nav_to("make")))
-        b3 = QPushButton("✏️ 표지 고치기")
-        b3.clicked.connect(lambda: self.edit_cover(self.r_folder))
-        self.up_btn = QPushButton("📤 인스타에 올리기")
-        self.up_btn.setObjectName("big")
-        self.up_btn.clicked.connect(self.upload_now)
-        btns.addWidget(self.up_btn, 2)
-        btns.addWidget(b1, 2)
-        btns.addWidget(b3, 1)
-        btns.addWidget(b2, 1)
-        self.up_msg = label("", "sub")
-        return page(self.r_banner, self.r_title, self.r_grid, btns, self.up_msg)
+    def use_kind(self, kind: str):
+        a = self.auto_cfg()
+        a.update(criterion=kind, mode="youtube")
+        self.au_changed()
+        QMessageBox.information(self, "소재 기준", f"앞으로 «{kind}» 소재를 찾아올게요. («⚡ 자동제작»의 소재 기준이 바뀌었어요)")
 
+    def mk_gallery(self):
+        clear(self.gal)
+        made = self.made_folders()
+        if not made:
+            self.gal.addWidget(label("아직 만든 캐러셀이 없어요.", "sub"), 0, 0)
+        for i, folder in enumerate(made[:24]):
+            p = posts.read(folder)
+            f = QFrame()
+            f.setObjectName("tile")
+            f.setFixedWidth(186)
+            v = QVBoxLayout(f)
+            v.setContentsMargins(8, 8, 8, 8)
+            top = QHBoxLayout()
+            up = bool(p and p.uploaded)
+            top.addWidget(pill("업로드됨" if up else "대기", "ok" if up else "off"))
+            if p and p.review:
+                top.addWidget(pill("확인할 곳", "wait"))
+            top.addStretch(1)
+            ed = button("✏️", lambda fo=folder: self.edit_cover(fo))
+            ed.setToolTip("표지 고치기")
+            ed.setFixedWidth(48)
+            top.addWidget(ed)
+            v.addLayout(top)
+            v.addWidget(self.thumb_btn(folder, 150), 0, Qt.AlignCenter)
+            v.addWidget(label(f"{folder.name} · {len(p.images) if p else 0}장", "small"))
+            self.gal.addWidget(f, i // 6, i % 6)
+
+    # ---------- 표지 고치기 ----------
     def edit_cover(self, folder: Path):
         """표지 고치기 — 표지 글(줄마다)과 사진을 바꿔 첫 장만 다시 그린다."""
         try:
@@ -983,15 +898,16 @@ class Main(QMainWindow):
         if cover_f:
             show(cover_f)
         v.addWidget(shot)
-        col = QVBoxLayout()
+        c = QVBoxLayout()
+        c.addWidget(label("뒷장은 그대로 두고 <b>첫 장(표지)의 글과 사진</b>만 바꿔요. «저장»을 눌러야 실제로 바뀝니다.", "small"))
         text = QPlainTextEdit("\n".join(info["title_lines"]))
         text.setFixedHeight(130)
-        col.addWidget(label("표지 글 (엔터로 줄을 나눠요 · 마지막 줄이 강조색)", "h3"))
-        col.addWidget(text)
+        c.addWidget(label("표지 글 — 엔터(Enter)로 줄을 나눠요 · 세 줄까지 · 마지막 줄이 강조색", "h3"))
+        c.addWidget(text)
         state = {"photo": info["photo"]}
         pics = QGridLayout()
         pics.setSpacing(6)
-        for i, ph in enumerate(info["photos"][:12]):
+        for i, ph in enumerate(info["photos"][:15]):
             b = QPushButton()
             b.setFixedSize(120, 68)
             b.setIcon(QIcon(ph))
@@ -999,258 +915,567 @@ class Main(QMainWindow):
             b.setCheckable(True)
             b.setChecked(ph == info["photo"])
             b.clicked.connect(lambda _=False, x=ph: state.update(photo=x))
-            pics.addWidget(b, i // 4, i % 4)
-        col.addWidget(label("표지 사진 바꾸기 (이 캐러셀에 쓴 사진 중에서)", "h3"))
-        col.addLayout(pics)
-        mine = QPushButton("내 사진 고르기 (JPG·PNG·WEBP)")
+            pics.addWidget(b, i // 5, i % 5)
+        c.addWidget(label("🔗 다른 장면에서 고르기 (만들 때 뽑아 둔 장면)", "h3"))
+        c.addLayout(pics)
+        mine = QPushButton("🖼 내 사진으로 바꾸기 (JPG·PNG·WEBP)")
         mine.clicked.connect(lambda: state.update(photo=QFileDialog.getOpenFileName(dlg, "사진", "", "그림 (*.jpg *.jpeg *.png *.webp)")[0] or state["photo"]))
-        col.addWidget(mine)
+        back = QPushButton("↩ 원래 사진으로")
+        back.clicked.connect(lambda: state.update(photo=info["photo"]))
+        c.addWidget(row(mine, back, stretch=True))
         msg = label("", "small")
-        col.addWidget(msg)
-        row = QHBoxLayout()
-        apply = QPushButton("미리 보고 저장")
-        apply.setObjectName("big")
+        c.addWidget(msg)
+        btns = QHBoxLayout()
+        apply = button("저장", None, "big")
         close = QPushButton("닫기")
         close.clicked.connect(dlg.accept)
-        row.addWidget(apply, 2)
-        row.addWidget(close, 1)
-        col.addStretch(1)
-        col.addLayout(row)
-        v.addLayout(col, 1)
+        btns.addWidget(close, 1)
+        btns.addWidget(apply, 2)
+        c.addStretch(1)
+        c.addLayout(btns)
+        v.addLayout(c, 1)
 
         def do():
-            lines = [l for l in text.toPlainText().splitlines() if l.strip()]
+            lines = [l for l in text.toPlainText().splitlines() if l.strip()][:3]
             try:
                 out = pipeline.redraw_cover(folder, lines, lines[-1] if lines else "", state["photo"])
             except (ValueError, render.LayoutError, OSError) as exc:
                 msg.setText("❌ " + str(exc))
                 return
             show(out)
-            msg.setText("✅ 표지를 고쳐 저장했어요. 본문 장은 그대로예요.")
-            if self.stack.currentWidget() is self.result:
-                self.show_result(folder)
+            msg.setText("✅ 표지를 고쳐 저장했어요. 나머지 장과 설명글은 그대로예요.")
+            self.mk_gallery()
         apply.clicked.connect(do)
         dlg.exec()
 
-    def upload_now(self):
-        if getattr(self, "up_thread", None):
+    # ---------- 자동제작 ----------
+    def auto_cfg(self) -> dict:
+        a = self.s.setdefault("auto", dict(AUTO_DEFAULT))
+        for k, v in AUTO_DEFAULT.items():
+            a.setdefault(k, list(v) if isinstance(v, list) else v)
+        return a
+
+    def auto_summary(self, first_line: bool = False) -> str:
+        a = self.auto_cfg()
+        if a["mode"] == "issue":
+            what = f"«{a['custom']}» 이슈" if a["custom"] else f"«{a['field'] or '사회'}» 분야에서 지금 화제인 이슈"
+            text = f"요즘 이슈 + 커뮤니티 — {what} · 커뮤니티 {len(a['sites'])}곳"
+            return f"AI가 {what}를 찾아 그 안의 이야기로 만들어요 (커뮤니티 {len(a['sites'])}곳)" if first_line else text
+        if first_line:
+            return f"AI가 유튜브에서 «<b>{a['criterion']}</b>» 소재를 찾아요 ({cond_text(a)})"
+        return f"{a['criterion']} · {cond_text(a)}"
+
+    def topic_summary(self, t: dict) -> str:
+        a = dict(self.auto_cfg(), **t.get("auto", {}))
+        st = t.get("style", {})
+        if a["mode"] == "issue":
+            head = f"요즘 이슈 + 커뮤니티 · «{a['custom'] or a['field']}» · 커뮤니티 {len(a['sites'])}곳"
+        else:
+            head = f"{a['criterion']} · {cond_text(a)}"
+        tail = f" · {a['slides']}장 · 디자인 {render.DESIGNS.get(st.get('design', ''), '')}"
+        return head + tail + (f" · 표지 이름 {st['channel']}" if st.get("channel") else "")
+
+    def build_auto(self):
+        a = self.auto_cfg()
+        # ⑤ 저장한 주제
+        self.tp_name = QLineEdit()
+        self.tp_name.setPlaceholderText("주제 이름 — 예: 동물 감동, 연예 이슈, 자동차 꿀팁")
+        self.tp_list = QVBoxLayout()
+        self.tp_list.setSpacing(8)
+        topics = card(label("📚 저장한 주제  폰마다 다른 주제로 올릴 때 써요", "h2"),
+                      label("아래 ①~③과 «캐러셀 만들기» 화면의 디자인·표지 이름까지, <b>지금 설정을 이름을 붙여 통째로 저장</b>해 두는 곳이에요. "
+                            "저장한 주제를 «🚀 원클릭»에서 폰마다 골라 주면, <b>그 폰에는 그 주제로 만든 캐러셀만</b> 올라가요. "
+                            "«⏰ 자동 시작»에서 어떤 주제로 만들지 고를 때도 써요.", "small"),
+                      row(self.tp_name, button("💾 지금 설정을 이 이름으로 저장", self.tp_save, "soft")), col(self.tp_list))
+        # ① 소재를 찾는 곳
+        self.au_where = {}
+        wr = QHBoxLayout()
+        for k, t in (("youtube", "📺 유튜브에서 터진 영상\n조회수가 잘 나온 쇼츠를 찾아서 그 이야기를 캐러셀로 만들어요"),
+                     ("issue", "🔥 요즘 이슈 + 커뮤니티\n유튜브 뉴스 채널에서 지금 조회수가 높은 이슈를 찾고, 그 이슈를 인터넷 전체에서\n찾아 그 안의 이야기로 만들어요")):
+            b = QPushButton(t)
+            b.setObjectName("pickcard")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, kk=k: self.au_set("mode", kk))
+            self.au_where[k] = b
+            wr.addWidget(b, 1)
+        # 유튜브 칸
+        self.au_crit = QPlainTextEdit(a["criterion"])
+        self.au_crit.setFixedHeight(80)
+        self.au_crit_t = QTimer(self)
+        self.au_crit_t.setSingleShot(True)
+        self.au_crit_t.timeout.connect(lambda: self.au_set("criterion", self.au_crit.toPlainText().strip(), redraw=False))
+        self.au_crit.textChanged.connect(lambda: self.au_crit_t.start(600))
+        chips = QGridLayout()
+        for i, t in enumerate(CRITERIA):
+            b = QPushButton(t)
+            b.setObjectName("chip")
+            b.clicked.connect(lambda _=False, tt=t: self.au_crit.setPlainText(tt))
+            chips.addWidget(b, i // 3, i % 3)
+        self.au_like = QLineEdit()
+        self.au_like.setPlaceholderText("예시 영상 주소 — https://www.youtube.com...")
+        self.au_like_btn = button("이 영상 같은 소재로", self.au_like_go, "soft")
+        self.au_like_msg = label("", "small")
+        self.au_kind = seg([("both", "둘 다"), ("story", "사연(이야기)만"), ("info", "정보(꿀팁)만")], a["kind"], lambda k: self.au_set("kind", k))
+        self.au_tags = QLineEdit(a["tags"])
+        self.au_tags.setPlaceholderText("예: 감동실화, 미담")
+        self.au_tags.editingFinished.connect(lambda: self.au_set("tags", self.au_tags.text().strip(), redraw=False))
+        self.au_ex = QLineEdit(a["exclude"])
+        self.au_ex.setPlaceholderText("예: 광고, 협찬")
+        self.au_ex.editingFinished.connect(lambda: self.au_set("exclude", self.au_ex.text().strip(), redraw=False))
+        self.au_yt = col(label("소재 기준 (AI가 이 말에 맞는 유튜브 쇼츠를 찾아요)", "h3"), self.au_crit, self._wrap(chips),
+                         note("<b>뭘 적어야 할지 모르겠다면</b> — 마음에 드는 유튜브 쇼츠 주소를 하나 넣어 보세요. AI가 그 영상이 "
+                              "<b>어떤 종류의 소재</b>인지 알아내서 위 칸에 적어 줘요. (구독 사용량을 조금 써요)", "soft"),
+                         row(self.au_like, self.au_like_btn), self.au_like_msg,
+                         label("소재 종류", "h3"), self.au_kind[0],
+                         label("사연 = 실제로 있었던 일 이야기 / 정보 = 꿀팁·상식·법률 같은 알려 주는 내용", "small"),
+                         label("꼭 찾아볼 해시태그 (선택 — 쉼표로 나눠 적어요)", "h3"), self.au_tags,
+                         label("비우면 AI가 소재 기준을 보고 알아서 정해요. 적으면 이 해시태그가 붙은 쇼츠부터 찾아요.", "small"),
+                         label("빼고 싶은 낱말 (선택 — 쉼표로 나눠 적어요)", "h3"), self.au_ex,
+                         label("영상 제목이나 채널 이름에 이 낱말이 들어 있으면 가져오지 않아요.", "small"), spacing=10)
+        # 이슈 칸
+        self.au_field = QLineEdit(a["field"])
+        self.au_field.setPlaceholderText("예: 연예")
+        self.au_field.editingFinished.connect(lambda: self.au_set("field", self.au_field.text().strip()))
+        fchips = QHBoxLayout()
+        for t in FIELDS:
+            b = QPushButton(t)
+            b.setObjectName("chip")
+            b.clicked.connect(lambda _=False, tt=t: (self.au_field.setText(tt), self.au_set("field", tt)))
+            fchips.addWidget(b)
+        fchips.addStretch(1)
+        self.au_custom = QLineEdit(a["custom"])
+        self.au_custom.setPlaceholderText("예: 사람 이름, 사건 이름 (유튜브·기사 주소도 돼요)")
+        self.au_custom.editingFinished.connect(lambda: self.au_set("custom", self.au_custom.text().strip()))
+        self.au_sites = {}
+        sg = QGridLayout()
+        for i, name in enumerate(community.SITES):
+            c = QCheckBox(name)
+            c.setChecked(name in a["sites"])
+            c.toggled.connect(lambda _=False: self.au_set("sites", [n for n, cb in self.au_sites.items() if cb.isChecked()], redraw=False))
+            self.au_sites[name] = c
+            sg.addWidget(c, i // 2, i % 2)
+        self.au_issue = col(label("이슈 분야 (어떤 분야의 이슈를 찾을지 적어요)", "h3"), self.au_field, self._wrap(fchips),
+                            label("한 분야를 일주일쯤 올려 보고, 반응이 없으면 다른 분야로 바꿔 보세요. (연예 → 정치 → 사회 순서로 시험)", "small"),
+                            label("직접 정한 이슈 (선택 — 비우면 유튜브 뉴스 채널 조회수로 AI가 골라요)", "h3"), self.au_custom,
+                            label("적어 두면 <b>그 이슈 하나만</b> 가지고 이야기를 바꿔 가며 만들어요. 유튜브 영상이나 기사 주소를 넣으면 "
+                                  "그 영상·기사의 <b>주 소재(누구와 누구의 무슨 일인지)</b> 안에서만 이야기를 찾아요. 다 만들었으면 꼭 비워 두세요.", "small"),
+                            row(label("찾아볼 커뮤니티 (여러 곳을 고를 수 있어요)", "h3"), button("전부 고르기", self.au_all_sites), stretch=False),
+                            self._wrap(sg),
+                            note("🔥 <b>이렇게 찾아요</b><br>1. 유튜브 뉴스 채널에서 <b>최근 48시간 동안 조회수가 높은 영상</b>을 보고 지금 화제인 이슈를 골라요.<br>"
+                                 "2. 그 이슈의 <b>주 소재</b>(누구와 누구의 무슨 일인지)를 잡고, 그 이름으로 찾아요.<br>"
+                                 "3. 그날 소식을 그대로 옮기지 않고, <b>주 소재 안의 서로 다른 이야기</b>로 만들어요.<br>"
+                                 "4. 커뮤니티 글은 그대로 믿지 않고, <b>기사로 확인되는 사실만</b> 써요.", "warn"), spacing=10)
+        find = card(label("① 어떤 소재를 찾을까요?", "h2"), label("소재를 찾는 곳", "h3"), self._wrap(wr), self.au_yt, self.au_issue)
+        # ② 찾아올 영상 조건
+        self.au_views, self.au_months, self.au_sec = small_edit(a["min_views"], 90), small_edit(a["months"], 90), small_edit(a["max_sec"], 90)
+        for e, k, d, hi in ((self.au_views, "min_views", 100, 100000), (self.au_months, "months", 36, 600), (self.au_sec, "max_sec", 180, 3600)):
+            e.editingFinished.connect(lambda e=e, k=k, d=d, hi=hi: self.au_set(k, num(e.text(), d, 0, hi)))
+        self.au_lang = seg([(False, "상관없음"), (True, "한국어 제목만")], a["korean_only"], lambda k: self.au_set("korean_only", k))
+        self.au_cond = note("", "soft")
+        self.au_cond_card = card(label("② 찾아올 영상 조건  링크를 직접 넣어 만드는 편에는 적용하지 않아요", "h2"),
+                                 row(label("조회수", "h3"), self.au_views, label("만 회 이상 (100 = 100만 · 0 = 제한 없음)", "small"), stretch=True),
+                                 row(label("올린 날짜 · 최근", "h3"), self.au_months, label("개월 안에 올린 영상 (24 = 2년 · 0 = 제한 없음)", "small"), stretch=True),
+                                 row(label("영상 길이", "h3"), self.au_sec, label("초 이하 (60 = 1분 · 0 = 제한 없음)", "small"), stretch=True),
+                                 row(label("제목 언어", "h3"), self.au_lang[0], stretch=True), self.au_cond)
+        # ③ 만드는 모양
+        self.au_slides = small_edit(a["slides"])
+        self.au_slides.editingFinished.connect(lambda: self.au_set("slides", num(self.au_slides.text(), 10, 5, 10)))
+        self.au_hook = {}
+        hr = QHBoxLayout()
+        for k, t in (("hide", "숨기기 [기본]\n결과를 숨겨 궁금하게 — «...공주의 결혼 발표..»"),
+                     ("summary", "요약\n핵심을 한눈에 — «왕족 신분 버리고 평민과 결혼한 일본 공주»")):
+            b = QPushButton(t)
+            b.setObjectName("pickcard")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, kk=k: self.au_set("hook", kk))
+            self.au_hook[k] = b
+            hr.addWidget(b, 1)
+        shape = card(label("③ 만드는 모양  링크를 넣어 만들 때도 똑같이 적용돼요", "h2"),
+                     row(label("장수 (썸네일 포함)", "h3"), self.au_slides, label("장 (5~10)", "small"), stretch=True),
+                     label("첫 장(썸네일) 어그로", "h3"), self._wrap(hr),
+                     label("🎨 디자인·색·글꼴과 사람 얼굴 가리기는 «캐러셀 만들기» 화면에서 골라요.", "small"))
+        # ④ 이대로 만들기
+        self.au_sum = note("", "soft")
+        self.au_count = small_edit(a["count"])
+        self.au_count.editingFinished.connect(lambda: self.au_set("count", num(self.au_count.text(), 2, 1, 20), redraw=False))
+        self.au_go_btn = button("✨ 자동으로 만들기 시작", self.au_go, "big")
+        self.au_go_note = label("", "small")
+        self.au_bar = QProgressBar()
+        self.au_bar.setRange(0, 100)
+        self.au_now = label("아직 만들고 있지 않아요.", "small")
+        self.mk_mirrors.append((self.au_bar, self.au_now))
+        go = card(label("④ 이대로 만들기", "h2"), self.au_sum,
+                  row(self.au_count, label("편 만들기 (숫자를 적어요 · 1~20)", "small"), stretch=True), self.au_go_btn, self.au_go_note,
+                  card(label("캐러셀 만들기 진행", "h3"), self.au_bar, self.au_now,
+                       row(button("만드는 과정 자세히 보기 →", lambda: self.nav_to("make")), stretch=True)),
+                  label("여기서는 <b>만들기만</b> 해요(올리지는 않아요). 자세한 기록과 완성본은 «캐러셀 만들기» 화면에 있어요. "
+                        "올리기까지 한 번에 하려면 왼쪽 아래 «🚀 원클릭»을 쓰세요.", "small"))
+        self.au_draw()
+        return page(label("⚡ 자동제작 — AI가 소재를 알아서 찾게 하기", "h1"),
+                    label("«캐러셀 만들기»에서 링크 칸을 비우면 AI가 소재를 찾아요. <b>어디서, 무엇을, 어떤 조건으로</b> 찾을지 여기서 정해요. "
+                          "누르거나 적으면 바로 저장되고, 다음 캐러셀부터 적용돼요.", "sub"),
+                    topics, find, self.au_cond_card, shape, go, self.sched_card("make"))
+
+    def au_set(self, key, val, redraw=True):
+        self.auto_cfg()[key] = val
+        save_settings(self.s)
+        if redraw:
+            self.au_draw()
+        else:
+            self.au_show_summary()
+
+    def au_changed(self):
+        save_settings(self.s)
+        self.au_draw()
+
+    def au_draw(self):
+        """설정값을 화면 칸에 다시 채운다 (명령하기·주제 불러오기 뒤에도)."""
+        a = self.auto_cfg()
+        for k, b in self.au_where.items():
+            b.setChecked(k == a["mode"])
+        self.au_yt.setVisible(a["mode"] == "youtube")
+        self.au_issue.setVisible(a["mode"] == "issue")
+        self.au_cond_card.setVisible(a["mode"] == "youtube")
+        if self.au_crit.toPlainText().strip() != a["criterion"]:
+            self.au_crit.blockSignals(True)
+            self.au_crit.setPlainText(a["criterion"])
+            self.au_crit.blockSignals(False)
+        for e, k in ((self.au_tags, "tags"), (self.au_ex, "exclude"), (self.au_field, "field"), (self.au_custom, "custom"),
+                     (self.au_views, "min_views"), (self.au_months, "months"), (self.au_sec, "max_sec"), (self.au_slides, "slides"),
+                     (self.au_count, "count")):
+            e.setText(str(a[k]))
+        for k, b in self.au_kind[1].items():
+            b.setChecked(k == a["kind"])
+        for k, b in self.au_lang[1].items():
+            b.setChecked(k == a["korean_only"])
+        for k, b in self.au_hook.items():
+            b.setChecked(k == a["hook"])
+        for n, c in self.au_sites.items():
+            c.blockSignals(True)
+            c.setChecked(n in a["sites"])
+            c.blockSignals(False)
+        self.tp_draw()
+        self.au_show_summary()
+
+    def au_show_summary(self):
+        a, st = self.auto_cfg(), self.style_cfg()
+        self.au_cond.setText(f"지금 조건: <b>{cond_text(a)}</b><br>· 조건이 까다로울수록 후보가 줄어요. 만들다가 «후보가 없어요»가 나오면 "
+                             "조회수를 낮추거나 기간을 늘려 보세요.")
+        face = {"none": "얼굴 가리기 안 함", "mosaic": "얼굴 모자이크", "blur": "얼굴 흐림"}[st["face_hide"]]
+        where = f"🎯 찾을 소재: {a['criterion']}<br>🔎 조건: {cond_text(a)}" if a["mode"] == "youtube" else f"🎯 찾을 소재: {self.auto_summary()}"
+        self.au_sum.setText(f"{where}<br>📄 {a['slides']}장 (썸네일 1 + 내용 {a['slides'] - 1}) · 어그로 "
+                            f"{'숨기기' if a['hook'] == 'hide' else '요약'} · 디자인 {self.design_name()} · {face}<br>"
+                            f"🤖 AI: {self.ai_line()} · 📁 {pipeline.OUT}")
+        if hasattr(self, "mk_sum"):
+            self.mk_summary()
+
+    def au_all_sites(self):
+        self.au_set("sites", list(community.SITES))
+
+    def au_like_go(self):
+        url = self.au_like.text().strip()
+        if not re.search(r"youtu\.?be", url):
+            self.au_like_msg.setText("유튜브 쇼츠 주소를 넣어 주세요.")
             return
-        if not self.s.get("ig_token"):
-            QMessageBox.information(self, "인스타 연결", "설정 화면의 «인스타 자동 올리기»에 연결 열쇠(토큰)를 먼저 넣어 주세요.\n"
-                                    "받는 방법은 «인스타_자동업로드_안내.md»에 적어 두었어요.")
+        self.au_like_btn.setEnabled(False)
+        self.au_like_msg.setText("AI가 영상을 보고 소재 종류를 적는 중… (10~30초)")
+
+        def done(text):
+            self.au_like_btn.setEnabled(True)
+            if text:
+                self.au_set("criterion", text)
+                self.au_like_msg.setText("✅ 위 «소재 기준» 칸에 적었어요.")
+        self.run_bg(lambda say: recommend.criterion_from(url), done, self.au_like_msg.setText)
+
+    def au_go(self):
+        if self.busy:
+            self.mk_stop()
             return
-        self.up_btn.setEnabled(False)
-        self.up_msg.setText("인스타에 올리는 중…")
-        self.up_thread = QThread()
-        self.up_worker = UploadWorker(self.r_folder, self.s["ig_token"])
-        self.up_worker.moveToThread(self.up_thread)
-        self.up_thread.started.connect(self.up_worker.run)
-        self.up_worker.log.connect(self.up_msg.setText)
-        self.up_worker.done.connect(self.upload_done)
-        self.up_thread.start()
+        a = self.auto_cfg()
+        a["count"] = num(self.au_count.text(), 2, 1, 20)
+        ok, why = self.make_auto(a["count"], "", show=False)
+        if not ok:
+            QMessageBox.information(self, "자동제작", why)
 
-    def upload_done(self, link, err):
-        self.up_thread.quit()
-        self.up_thread.wait()
-        self.up_thread = None
-        if err:
-            self.up_btn.setEnabled(True)
-            self.up_msg.setText("❌ 못 올렸어요: " + err)
+    # 저장한 주제
+    def tp_snapshot(self) -> dict:
+        a, st = self.auto_cfg(), self.style_cfg()
+        keep = ("mode", "criterion", "kind", "tags", "exclude", "min_views", "months", "max_sec", "korean_only", "slides", "hook",
+                "field", "custom", "sites")
+        return {"auto": {k: a[k] for k in keep},
+                "style": {k: st[k] for k in ("design", "font", "accent", "bg", "stroke", "channel", "swipe") if k in st}}
+
+    def tp_save(self):
+        name = self.tp_name.text().strip()
+        if not name:
+            QMessageBox.information(self, "저장한 주제", "주제 이름을 적어 주세요.")
             return
-        self.up_btn.setText("✅ 인스타에 올렸어요")
-        self.up_msg.setText("올린 게시물: " + link)
+        ts = self.topics()
+        old = next((t for t in ts if t["name"] == name), None)
+        if old:
+            old.update(self.tp_snapshot())
+        elif len(ts) >= MAX_TOPICS:
+            QMessageBox.information(self, "저장한 주제", f"주제는 {MAX_TOPICS}개까지예요.")
+            return
+        else:
+            ts.append(dict(name=name, **self.tp_snapshot()))
+        save_settings(self.s)
+        self.tp_name.clear()
+        self.tp_draw()
 
-    def show_result(self, folder: Path):
-        self.r_folder = folder
-        files = sorted(folder.glob("[0-9][0-9]_*.jpg"))
-        self.r_banner.setText(f"✔  다 만들었어요! {len(files)}장 모두 검사 통과")
-        meta = json.loads((folder / "검사결과.json").read_text("utf-8"))
-        self.r_title.setText(" ".join(meta["script"]["title_lines"]))
-        while self.r_grid.count():
-            w = self.r_grid.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        for i, f in enumerate(files):
-            box = QVBoxLayout()
-            img = QLabel()
-            img.setPixmap(QPixmap(str(f)).scaledToWidth(216, Qt.SmoothTransformation))
-            cap = label("썸네일" if i == 0 else f"{i + 1}장")
-            cap.setAlignment(Qt.AlignCenter)
-            w = QWidget()
-            w.setLayout(box)
-            box.addWidget(img)
-            box.addWidget(cap)
-            self.r_grid.addWidget(w, i // 5, i % 5)
-        posted = (folder / "인스타_업로드.json").is_file()
-        self.up_btn.setEnabled(not posted)
-        self.up_btn.setText("✅ 인스타에 올렸어요" if posted else "📤 인스타에 올리기")
-        self.up_msg.setText("")
-        self.stack.setCurrentWidget(self.result)
-        if not posted and self.s.get("ig_auto") and self.s.get("ig_token"):
-            self.upload_now()
+    def tp_load(self, t: dict):
+        self.auto_cfg().update(t.get("auto", {}))
+        self.style_cfg().update(t.get("style", {}))
+        save_settings(self.s)
+        self.au_draw()
+        self.refresh_design()
 
-    # ---------- 설정 ----------
-    def build_settings(self):
-        self.set_acc = QLineEdit(self.s["account"])
-        self.set_topic = QLineEdit(self.s["topic"])
-        self.set_token = QLineEdit(self.s.get("ig_token", ""))
-        self.set_token.setEchoMode(QLineEdit.Password)
-        self.set_token.setPlaceholderText("인스타 연결 열쇠(토큰)를 붙여 넣으세요 (IGAA… 로 시작)")
-        self.set_auto = QCheckBox("캐러셀이 다 만들어지면 인스타에 바로 자동으로 올리기")
-        self.set_auto.setChecked(bool(self.s.get("ig_auto")))
-        self.ig_state = label("", "sub")
-        ig_check = QPushButton("연결 확인하기")
-        ig_check.clicked.connect(self.check_ig)
-        save = QPushButton("저장하기")
-        save.setObjectName("big")
-
-        def do():
-            self.s.update(account=self.set_acc.text().strip(), topic=self.set_topic.text().strip(),
-                          ig_token=self.set_token.text().strip(), ig_auto=self.set_auto.isChecked())
+    def tp_overwrite(self, t: dict):
+        if QMessageBox.question(self, "저장한 주제", f"«{t['name']}» 을(를) 지금 화면 설정으로 바꿀까요?") == QMessageBox.Yes:
+            t.update(self.tp_snapshot())
             save_settings(self.s)
-            self.account.setText(self.s["account"])
-            self.rec_cache = {}
-            QMessageBox.information(self, "저장", "저장했어요.")
-        save.clicked.connect(do)
+            self.tp_draw()
 
-        self.ai_state = label("확인 중…", "sub")
-        self.kit_state = label("확인 중…", "sub")
-        login = QPushButton("클로드 로그인하기")
-        login.clicked.connect(self.claude_login)
-        check = QPushButton("다시 확인하기")
-        check.clicked.connect(self.check_links)
-        row = QHBoxLayout()
-        row.addWidget(login)
-        row.addWidget(check)
-        row_w = QWidget()
-        row_w.setLayout(row)
-        links = card(label("연결 상태", "h2"),
-                     label("클로드 (글쓰기·검사를 맡아요)", "sub"), self.ai_state,
-                     label("볼케이노킷 (유튜브 찾기·자막을 맡아요)", "sub"), self.kit_state, row_w)
-        QTimer.singleShot(300, self.check_links)
-        return page(label("설정", "h1"), links,
-                    card(label("내 계정 이름 (캐러셀 왼쪽 위 이름표에 들어가요)", "h2"), self.set_acc,
-                         label("내 계정 주제 (추천 소재를 찾을 때 써요)", "h2"), self.set_topic),
-                    card(label("📤 인스타 자동 올리기 (아이폰·안드로이드 모두 · 폰 필요 없음)", "h2"),
-                         label("인스타 공식 API로 이 컴퓨터에서 바로 올려요. 프로페셔널 계정(비즈니스·크리에이터)만 돼요.\n"
-                               "열쇠(토큰) 받는 방법은 프로그램 폴더의 «인스타_자동업로드_안내.md»를 보세요.", "sub"),
-                         self.set_token, self.set_auto, ig_check, self.ig_state), save)
-
-    def check_ig(self):
-        self.ig_state.setText("확인 중…")
-        QApplication.processEvents()
-        try:
-            me = instagram.whoami(self.set_token.text())
-            self.ig_state.setText(f"✅ 연결됐어요: @{me.get('username')}  («저장하기»도 눌러 주세요)")
-            self.ig_state.setStyleSheet(f"color:{G};font-weight:700;")
-        except instagram.UploadError as exc:
-            self.ig_state.setText("❌ " + str(exc))
-            self.ig_state.setStyleSheet("color:#DC2626;font-weight:700;")
-
-    def check_links(self):
-        for lab in (self.ai_state, self.kit_state):
-            lab.setText("확인 중…")
-            lab.setStyleSheet("")
-        QApplication.processEvents()
-        for lab, (ok, msg) in ((self.ai_state, ai.status()), (self.kit_state, kit.ready())):
-            lab.setText(("✅ " if ok else "❌ ") + msg)
-            lab.setStyleSheet(f"color:{G if ok else '#DC2626'};font-weight:700;")
-
-    def claude_login(self):
-        try:
-            ai.open_login()
-        except ai.AIError as exc:
-            QMessageBox.warning(self, "클로드", str(exc) + "\nhttps://claude.com/claude-code 에서 설치해 주세요.")
+    def tp_delete(self, t: dict):
+        if QMessageBox.question(self, "저장한 주제", f"«{t['name']}» 을(를) 지울까요?\n그 주제로 정해 둔 폰과 자동 시작은 «지금 자동제작 설정»으로 돌아가요.") \
+                != QMessageBox.Yes:
             return
-        QMessageBox.information(self, "클로드 로그인", "새로 열린 창에서 로그인을 마친 뒤 «다시 확인하기»를 누르세요.")
+        self.topics().remove(t)
+        oc = self.s.get("oneclick", {}).get("topics", {})
+        for k in [k for k, v in oc.items() if v == t["name"]]:
+            oc.pop(k)
+        mk = self.s.get("sched", {}).get("make", {})
+        if mk.get("topic") == t["name"]:
+            mk["topic"] = ""
+        save_settings(self.s)
+        self.tp_draw()
+
+    def tp_draw(self):
+        clear(self.tp_list)
+        if not self.topics():
+            self.tp_list.addWidget(label("아직 저장한 주제가 없어요.", "small"))
+        for t in self.topics():
+            f = QFrame()
+            f.setObjectName("prow")
+            h = QHBoxLayout(f)
+            v = QVBoxLayout()
+            v.addWidget(label(f"<b>📚 {t['name']}</b>"))
+            v.addWidget(label(self.topic_summary(t), "small"))
+            h.addLayout(v, 1)
+            h.addWidget(button("불러오기", lambda t=t: self.tp_load(t)))
+            h.addWidget(button("지금 설정으로 바꾸기", lambda t=t: self.tp_overwrite(t)))
+            d = button("🗑", lambda t=t: self.tp_delete(t))
+            d.setObjectName("danger")
+            h.addWidget(d)
+            self.tp_list.addWidget(f)
 
     # ---------- 폰 연결 ----------
     def build_phone(self):
-        self.adb_state = label("", "sub")
-        self.dev_list = label("", "sub")
-        inst = QPushButton("연결 도구 설치")
-        inst.clicked.connect(self.install_adb)
-        ref = QPushButton("다시 찾기")
-        ref.clicked.connect(self.refresh_phones)
-        row = QHBoxLayout()
-        row.addWidget(inst)
-        row.addWidget(ref)
-        row_w = QWidget()
-        row_w.setLayout(row)
-        guide = label("1. «설정 → 개발자 옵션»에서 «USB 디버깅»을 켜세요.\n"
-                      "2. USB 케이블로 PC에 꽂고, 폰에 뜨는 «USB 디버깅 허용»에서 «항상 허용»을 누르세요.\n"
-                      "3. 아래 «다시 찾기»를 누르세요.", "sub")
+        steps1 = label("1. 폰 «설정» → 맨 아래 «휴대전화 정보» → «소프트웨어 정보»<br>"
+                       "2. «빌드번호»를 <b>7번 연달아</b> 누르세요. 잠금 비밀번호를 물으면 넣어요. «개발자 모드를 켰습니다»가 나오면 성공<br>"
+                       "3. 설정 첫 화면 맨 아래에 «개발자 옵션»이 생겨요 (갤럭시 기준 · 다른 폰은 메뉴 이름이 조금 다를 수 있어요)", "sub")
+        self.ph_tab = seg([("usb", "🔌 USB 선으로"), ("qr", "📶 무선 (QR 코드)"), ("code", "🔢 무선 (6자리 코드)")], "usb", self.ph_tab_set)
+        usb = QHBoxLayout()
+        for i, t in enumerate(("개발자 옵션 → <b>USB 디버깅</b> 켜기", "USB 선으로 폰과 컴퓨터 연결 (충전 전용 선은 안 돼요)",
+                               "폰에 «USB 디버깅을 허용하시겠습니까?»가 뜨면 <b>이 컴퓨터에서 항상 허용</b> 체크 → <b>허용</b>",
+                               "아래 «🔍 연결된 폰 찾기» 누르기"), 1):
+            f = QFrame()
+            f.setObjectName("prow")
+            v = QVBoxLayout(f)
+            v.addWidget(label(f"<b>{i}</b>", "h2"))
+            v.addWidget(label(t, "small"))
+            usb.addWidget(f, 1)
+        self.ph_usb = self._wrap(usb)
         self.qr_img = QLabel()
         self.qr_img.setAlignment(Qt.AlignCenter)
-        self.qr_img.setStyleSheet("background:white;")
-        self.qr_msg = label("", "sub")
-        qr_btn = QPushButton("🔄 QR 새로 만들기 (그림이 안 보이거나 3분이 지났을 때)")
-        qr_btn.setObjectName("soft")
-        qr_btn.clicked.connect(self.make_qr)
-        wguide = label("케이블 없이 와이파이로 연결해요 (안드로이드 11 이상).\n"
-                       "1. 폰과 이 컴퓨터를 같은 와이파이에 연결하세요.\n"
-                       "2. «설정 → 개발자 옵션 → 무선 디버깅»을 켜고, 그 글자를 눌러 안으로 들어가세요.\n"
-                       "3. «QR 코드로 기기 페어링»을 누르면 폰 카메라가 켜져요. 그 카메라로 아래에 있는 QR 그림을 찍으세요.\n"
-                       "   (QR 그림은 이 프로그램이 이미 만들어 두었어요. 따로 만들 필요 없어요.)\n"
-                       "4. 잠시 뒤 «연결됐어요»가 뜨면 끝이에요.", "sub")
-        iphone = label("아이폰은 이 프로그램과 연결할 수 없어요.\n\n"
-                       "• 아이폰에는 «개발자 옵션»·«USB 디버깅»·«무선 디버깅» 설정이 아예 없어요. 그래서 찾아도 안 보이는 게 정상이에요.\n"
-                       "• 애플은 다른 프로그램이 아이폰 화면을 대신 누르고 넘기는 길을 막아 두었어요.\n"
-                       "\n"
-                       "그래서 쿠키작업을 하시려면 중고 안드로이드 폰 한 대를 쿠키작업 전용으로 쓰는 방법을 권해요. "
-                       "인스타 계정은 아이폰과 안드로이드에 같이 로그인해 둘 수 있어요.\n"
-                       "캐러셀 만들기(처음 화면 2번)는 폰 없이 이 컴퓨터에서 되니까 아이폰이어도 그대로 쓸 수 있어요.", "sub")
-        dev_opt = label("먼저 한 번만: 폰 «설정 → 휴대전화 정보 → 소프트웨어 정보»에서 «빌드번호» 글자를 손가락으로 톡톡톡… 7번 연달아 누르세요 (숫자 7을 누르는 게 아니에요). "
-                        "잠금 비밀번호를 물으면 넣어 주세요. «개발자 모드를 켰습니다»가 뜨면 «설정» 맨 아래에 «개발자 옵션»이 생겨요.", "sub")
-        self.os_android = QWidget()
-        self.os_android.setObjectName("plain")
-        av = QVBoxLayout(self.os_android)
-        av.setContentsMargins(0, 0, 0, 0)
-        av.setSpacing(20)
-        av.addWidget(card(label("① 개발자 옵션 켜기", "h2"), dev_opt))
-        av.addWidget(card(label("② 📶 무선으로 연결 (QR) — 케이블 없이", "h2"), wguide, qr_btn, self.qr_img, self.qr_msg))
-        av.addWidget(card(label("② 🔌 또는 USB 케이블로 연결", "h2"), guide))
-        av.addWidget(card(label("연결 도구", "h2"), self.adb_state, label("연결된 폰", "h2"), self.dev_list, row_w))
-        self.os_iphone = card(label("🍎 아이폰 연결", "h2"), iphone)
-        self.os_btns = {}
-        seg = QHBoxLayout()
-        for key, text in (("android", "🤖 안드로이드"), ("iphone", "🍎 아이폰")):
-            b = QPushButton(text)
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, k=key: self.pick_os(k))
-            self.os_btns[key] = b
-            seg.addWidget(b)
-        seg_w = QWidget()
-        seg_w.setObjectName("plain")
-        seg_w.setLayout(seg)
-        self.pick_os("android")
-        return page(label("폰 연결", "h1"), label("내 폰 종류를 먼저 고르세요.", "sub"), seg_w,
-                    self.os_android, self.os_iphone)
+        self.qr_img.setFixedSize(300, 300)
+        self.qr_msg = label("", "small")
+        self.ph_qr = col(label("1. 폰과 컴퓨터가 <b>같은 와이파이</b>에 연결돼 있어야 해요 (안드로이드 11 이상)<br>"
+                               "2. 개발자 옵션 → <b>무선 디버깅</b> 켜기 (글자를 눌러 들어가기)<br>"
+                               "3. <b>QR 코드로 기기 페어링</b> 누르기<br>4. 그때 폰에 뜨는 네모 칸으로 아래 QR 코드 비추기 → 자동 연결!", "sub"),
+                         note("⚠ 폰의 <b>기본 카메라 앱</b>으로 찍으면 연결되지 않아요. 꼭 3번을 눌러서 뜬 화면으로 찍어 주세요.", "warn"),
+                         button("QR 코드 만들기", self.make_qr, "big"), self.qr_img, self.qr_msg)
+        self.pc_addr1, self.pc_code, self.pc_addr2 = QLineEdit(), QLineEdit(), QLineEdit()
+        self.pc_addr1.setPlaceholderText("192.168.0.51:37123")
+        self.pc_code.setPlaceholderText("482913")
+        self.pc_addr2.setPlaceholderText("192.168.0.51:41235")
+        self.code_msg = label("", "small")
+        self.ph_code = col(label("1. 개발자 옵션 → <b>무선 디버깅</b> → <b>페어링 코드로 기기 페어링</b>", "sub"),
+                           label("2. 폰에 나온 <b>IP 주소 및 포트</b>와 <b>6자리 코드</b>를 적고 «페어링»", "sub"),
+                           row(self.pc_addr1, self.pc_code, button("페어링", self.ph_pair)),
+                           label("3. 무선 디버깅 첫 화면 맨 위 <b>IP 주소 및 포트</b>를 적고 «연결» (아까와 <b>포트 숫자가 달라요</b>)", "sub"),
+                           row(self.pc_addr2, button("연결", self.ph_connect)), self.code_msg,
+                           note("💡 무선은 폰을 껐다 켜거나 와이파이가 바뀌면 끊겨요. 폰에서 무선 디버깅이 켜져 있는지 보고 «📶 무선 다시 연결»을 "
+                                "누르세요. 자꾸 끊기면 USB 선을 쓰세요.", "soft"))
+        self.dev_box = QVBoxLayout()
+        self.dev_box.setSpacing(8)
+        self.dev_msg = label("", "small")
+        self.adb_btn = button("연결 도구 설치", self.install_adb, "soft")
+        self.reg_box = QVBoxLayout()
+        self.reg_box.setSpacing(8)
+        self.ph_tab_set("usb")
+        return page(label("📱 폰 연결", "h1"),
+                    label("쿠키작업·업로드는 폰을 컴퓨터에 연결해야 해요. 처음 한 번만 하면 돼요.", "sub"),
+                    card(label("① 폰에서 «개발자 옵션» 켜기", "h2"), steps1),
+                    card(label("② 연결 방법 고르기", "h2"),
+                         note("🔌 <b>USB 선으로 연결하는 것을 권장해요.</b> 무선 디버깅은 중간에 끊기거나 연결이 안 되는 오류가 많아요. "
+                              "선을 쓸 수 없을 때만 무선을 써 주세요.", "warn"),
+                         self.ph_tab[0], self.ph_usb, self.ph_qr, self.ph_code),
+                    card(row(label("③ 연결된 폰", "h2"), button("📶 무선 다시 연결", self.ph_reconnect),
+                             button("🔍 연결된 폰 찾기", self.ph_refresh), stretch=False),
+                         self.adb_btn, col(self.dev_box), self.dev_msg),
+                    card(label("④ 등록한 폰", "h2"),
+                         label("등록한 폰이 쿠키작업·업로드에 쓰여요. 폰마다 인스타그램 앱에 로그인돼 있어야 해요. 잠금 PIN 은 프로그램이 폰 화면을 "
+                               "켜고 잠금을 풀 때만 써요(잠금 없으면 비움 · 패턴·지문만 쓰는 폰은 숫자 PIN 으로 바꿔 주세요).", "small"),
+                         col(self.reg_box)))
 
-    def pick_os(self, key):
-        for k, b in self.os_btns.items():
-            b.setChecked(k == key)
-        self.os_android.setVisible(key == "android")
-        self.os_iphone.setVisible(key == "iphone")
-        if key == "android" and getattr(self, "phone_pg", None) is not None \
-                and self.stack.currentWidget() is self.phone_pg:
-            self.auto_qr()
+    def ph_tab_set(self, k):
+        self.ph_usb.setVisible(k == "usb")
+        self.ph_qr.setVisible(k == "qr")
+        self.ph_code.setVisible(k == "code")
 
-    def auto_qr(self):
-        """폰 연결 화면을 열면 QR 을 미리 만들어 둔다 (사용자는 찍기만 하면 됨)."""
-        if getattr(self, "pair_worker", None):
+    def ph_refresh(self):
+        exe = phone.adb_path()
+        self.adb_btn.setVisible(not exe)
+        self.ph_render_reg()
+        if not exe:
+            clear(self.dev_box)
+            self.dev_box.addWidget(label("폰 연결 도구가 아직 없어요. «연결 도구 설치»를 눌러 주세요.", "sub"))
             return
-        if not phone.adb_path():
-            self.qr_msg.setText("아래 «연결 도구 설치»를 먼저 누르면 여기에 QR 그림이 바로 나와요.")
+        self.dev_msg.setText("폰을 찾는 중…")
+
+        def work(say):
+            devs = phone.devices()
+            return [(d, phone.has_keyboard(d.serial) if d.state == "device" else False) for d in devs]
+        self.run_bg(work, self.ph_show, self.dev_msg.setText)
+
+    def ph_show(self, rows):
+        if rows is None:
             return
-        self.make_qr()
+        self.dev_msg.setText("")
+        clear(self.dev_box)
+        if not rows:
+            self.dev_box.addWidget(label("연결된 폰이 없어요. 위 ②대로 연결한 뒤 «🔍 연결된 폰 찾기»를 눌러 주세요.", "sub"))
+        reg = self.s.get("phones", {})
+        for d, kb in rows:
+            f = QFrame()
+            f.setObjectName("prow")
+            h = QHBoxLayout(f)
+            wifi = ":" in d.serial or "adb-tls" in d.serial
+            h.addWidget(label("📶" if wifi else "🔌", "h2", wrap=False))
+            v = QVBoxLayout()
+            v.addWidget(label(f"<b>{d.model or d.serial}</b>"))
+            if d.state == "unauthorized":
+                sub = f"{'무선' if wifi else 'USB'} · 고유번호 {d.serial} · <b>허용 필요</b> — 폰 화면의 «USB 디버깅 허용»에서 «허용»을 눌러 주세요"
+            elif d.state != "device":
+                sub = f"{'무선' if wifi else 'USB'} · 고유번호 {d.serial} · 연결이 불안정해요({d.state}) — 선을 다시 꽂아 주세요"
+            else:
+                sub = f"{'무선' if wifi else 'USB'} · 고유번호 {d.serial} · 인스타 {'✅' if d.has_ig else '❌'} · 한글 입력 앱 {'✅' if kb else '❌'}"
+            v.addWidget(label(sub, "small"))
+            h.addLayout(v, 1)
+            if d.state == "device":
+                if not kb:
+                    h.addWidget(button("한글 입력 앱 설치", lambda s=d.serial: self.ph_kb(s), "soft"))
+                if d.serial in reg:
+                    h.addWidget(pill("등록됨", "ok"))
+                else:
+                    h.addWidget(button("등록하기", lambda dd=d: self.ph_register(dd), "big"))
+            self.dev_box.addWidget(f)
+
+    def ph_kb(self, serial):
+        self.dev_msg.setText("한글 입력 앱 설치 중… 폰에 설치 확인이 뜨면 «허용»을 눌러 주세요.")
+
+        def done(r):
+            if r is not None:
+                self.dev_msg.setText(f"✅ {r}")
+            self.ph_refresh()
+        self.run_bg(lambda say: phoneup.install_keyboard(serial), done, self.dev_msg.setText)
+
+    def ph_register(self, d):
+        reg = self.s.setdefault("phones", {})
+        reg[d.serial] = {"name": f"폰{len(reg) + 1} ({d.model or d.serial})", "pin": ""}
+        self.ck_cfg()["phones"].setdefault(d.serial, {"on": True})
+        save_settings(self.s)
+        self.ph_refresh()
+
+    def ph_render_reg(self):
+        clear(self.reg_box)
+        reg = self.s.get("phones", {})
+        if not reg:
+            self.reg_box.addWidget(label("아직 등록한 폰이 없어요. 위 «③ 연결된 폰»에서 «등록하기»를 눌러 주세요.", "small"))
+        for ser, p in reg.items():
+            f = QFrame()
+            f.setObjectName("prow")
+            h = QHBoxLayout(f)
+            h.addWidget(label("📱", "h2", wrap=False))
+            v = QVBoxLayout()
+            v.addWidget(label(f"고유번호 {ser}", "small"))
+            nm = QLineEdit(p.get("name", ""))
+            nm.setPlaceholderText("별명")
+            v.addWidget(nm)
+            h.addLayout(v, 2)
+            pin = QLineEdit(p.get("pin", ""))
+            pin.setPlaceholderText("잠금 PIN (없으면 비움)")
+            pin.setEchoMode(QLineEdit.Password)
+            h.addWidget(pin, 1)
+            h.addWidget(button("저장", lambda s=ser, nm=nm, pin=pin: self.ph_save(s, nm.text(), pin.text())))
+            dl = button("삭제", lambda s=ser: self.ph_delete(s))
+            dl.setObjectName("danger")
+            h.addWidget(dl)
+            self.reg_box.addWidget(f)
+
+    def ph_save(self, serial, name, pin):
+        if pin.strip() and not pin.strip().isdigit():
+            QMessageBox.information(self, "잠금 PIN", "잠금 PIN 은 숫자만 적어 주세요. (패턴·지문만 쓰는 폰은 숫자 PIN 으로 바꿔 주세요)")
+            return
+        p = self.s["phones"][serial]
+        p.update(name=name.strip() or p["name"], pin=pin.strip())
+        save_settings(self.s)
+        self.dev_msg.setText(f"✅ «{p['name']}» 저장했어요.")
+
+    def ph_delete(self, serial):
+        if QMessageBox.question(self, "폰 삭제", f"«{self.phone_name(serial)}» 을(를) 등록에서 지울까요?") != QMessageBox.Yes:
+            return
+        self.s["phones"].pop(serial, None)
+        self.ck_cfg()["phones"].pop(serial, None)
+        for cfg in (self.up_cfg(), self.oc_cfg()):
+            cfg["phones"] = [s for s in cfg["phones"] if s != serial]
+        save_settings(self.s)
+        self.ph_refresh()
+
+    def ph_reconnect(self):
+        self.dev_msg.setText("무선 폰에 다시 연결하는 중…")
+
+        def done(r):
+            if r is None:
+                return
+            self.dev_msg.setText(("✅ 다시 연결: " + ", ".join(r)) if r else
+                                 "다시 연결할 무선 폰을 못 찾았어요. 폰에서 무선 디버깅이 켜져 있는지 봐 주세요.")
+            self.ph_refresh()
+        self.run_bg(lambda say: phone.reconnect(), done, self.dev_msg.setText)
+
+    def ph_pair(self):
+        addr, code = self.pc_addr1.text().strip(), self.pc_code.text().strip()
+        if not re.fullmatch(r"[\d.]+:\d+", addr) or not re.fullmatch(r"\d{6}", code):
+            self.code_msg.setText("IP 주소 및 포트(예 192.168.0.51:37123)와 6자리 숫자를 적어 주세요.")
+            return
+        self.code_msg.setText("페어링 중…")
+        self.run_bg(lambda say: phone.pair_code(addr, code), lambda r: self.code_msg.setText(f"✅ {r} — 이제 3번 «연결»을 눌러 주세요.")
+                    if r else None, self.code_msg.setText)
+
+    def ph_connect(self):
+        addr = self.pc_addr2.text().strip()
+        if not re.fullmatch(r"[\d.]+:\d+", addr):
+            self.code_msg.setText("IP 주소 및 포트(예 192.168.0.51:41235)를 적어 주세요.")
+            return
+        self.code_msg.setText("연결 중…")
+        self.run_bg(lambda say: phone.connect(addr), lambda r: (self.code_msg.setText(f"✅ {r}"), self.ph_refresh()) if r else None,
+                    self.code_msg.setText)
 
     def make_qr(self):
         if not phone.adb_path():
-            self.install_adb()
-            if not phone.adb_path():
-                return
+            self.qr_msg.setText("먼저 아래 «연결 도구 설치»를 눌러 주세요.")
+            return
         if getattr(self, "pair_worker", None):
             self.pair_worker.halt = True
             self.pair_thread.quit()
@@ -1259,10 +1484,10 @@ class Main(QMainWindow):
         try:
             png = phone.qr_png(text, pipeline.DATA / "pair_qr.png")
         except ImportError:
-            self.qr_msg.setText("QR 그리는 부품(qrcode)이 없어요. «업데이트» 버튼을 눌러 부품을 받아 주세요.")
+            self.qr_msg.setText("QR 그리는 부품(qrcode)이 없어요. 프로그램 업데이트를 받아 주세요.")
             return
-        self.qr_img.setPixmap(QPixmap(str(png)).scaledToWidth(320, Qt.SmoothTransformation))
-        self.qr_msg.setText("폰의 «QR 코드로 기기 페어링» 화면으로 이 그림을 찍어 주세요. (3분 안에)")
+        self.qr_img.setPixmap(QPixmap(str(png)).scaled(300, 300, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.qr_msg.setText("폰으로 찍어 주세요... (3분 안에)")
         self.pair_thread = QThread()
         self.pair_worker = PairWorker(name, pw)
         self.pair_worker.moveToThread(self.pair_thread)
@@ -1277,331 +1502,305 @@ class Main(QMainWindow):
         self.pair_worker = None
         self.qr_img.clear()
         if err:
-            self.qr_msg.setText("❌ " + err + "\n«QR 새로 만들기»를 누르면 새 그림이 나와요.")
+            self.qr_msg.setText("❌ " + err + " — «QR 코드 만들기»를 다시 누르면 새 그림이 나와요.")
             return
-        self.qr_msg.setText(f"✅ 연결됐어요 ({addr}). 다음부터는 폰의 무선 디버깅만 켜 두면 «다시 찾기»로 이어져요.")
-        self.refresh_phones()
-
-    def open_phone(self):
-        self.go(self.phone_pg)
-        self.refresh_phones()
-        if self.os_android.isVisible() and not self.phones:
-            self.auto_qr()
-
-    def refresh_phones(self):
-        exe = phone.adb_path()
-        self.adb_state.setText("✅ 설치됨" if exe else "❌ 아직 없어요. «연결 도구 설치»를 누르세요.")
-        self.phones = []
-        if exe:
-            try:
-                self.phones = phone.devices()
-            except phone.PhoneError as exc:
-                self.dev_list.setText("❌ " + str(exc))
-                return
-        ok = [d for d in self.phones if d.state == "device"]
-        self.dev_list.setText("\n".join(("✅ " if d.state == "device" else "⚠️ ") + d.label for d in self.phones)
-                              or "연결된 폰이 없어요.")
-        if hasattr(self, "ck_list"):
-            self.ck_render_phones()
+        self.qr_msg.setText(f"✅ 연결됐어요 ({addr})")
+        self.ph_refresh()
 
     def install_adb(self):
-        self.adb_state.setText("받는 중… (1분쯤 걸려요)")
-        QApplication.processEvents()
-        try:
-            phone.install_adb()
-        except phone.PhoneError as exc:
-            QMessageBox.warning(self, "연결 도구", str(exc))
-        self.refresh_phones()
-        if phone.adb_path() and not self.phones and self.stack.currentWidget() is self.phone_pg:
-            QTimer.singleShot(0, self.auto_qr)
+        self.dev_msg.setText("폰 연결 도구 받는 중… (1분쯤 걸려요)")
+        self.run_bg(lambda say: phone.install_adb(), lambda r: self.ph_refresh(), self.dev_msg.setText)
 
-    # ---------- 쿠키작업 (전자책 33쪽 화면 구성) ----------
+    # ---------- 쿠키작업 ----------
     def ck_cfg(self) -> dict:
         c = self.s.setdefault("cookie", {})
-        c.setdefault("phones", {})
-        c.setdefault("mode", "random")
-        c.setdefault("start", "09:00")
-        c.setdefault("end", "23:00")
-        c.setdefault("fixed", "10:00, 20:00")
-        c.setdefault("per_day", [1, 2])
-        c.setdefault("minutes", [10, 20])
-        c.setdefault("keywords", self.s.get("topic", ""))
+        for k, v in dict(v=2, phones={}, mode="random", start="07:00", end="23:30", per_day=[2, 4], minutes=[18, 32], parallel=3,
+                         fixed=[]).items():
+            c.setdefault(k, v)
         return c
 
     def build_cookie(self):
         c = self.ck_cfg()
-        # 왼쪽: 쿠키작업 할 폰 + 언제 돌릴까요?
         self.ck_list = QVBoxLayout()
-        self.ck_list.setSpacing(10)
-        list_w = self.ck_list_w = QWidget()
-        list_w.setObjectName("plain")
-        list_w.setLayout(self.ck_list)
-        self.ck_mode_r = QPushButton("🎲 무작위 시간에")
-        self.ck_mode_f = QPushButton("🕘 시각을 직접 정해서")
-        for b in (self.ck_mode_r, self.ck_mode_f):
-            b.setCheckable(True)
-            b.setObjectName("seg")
-        self.ck_mode_r.clicked.connect(lambda: self.ck_set_mode("random"))
-        self.ck_mode_f.clicked.connect(lambda: self.ck_set_mode("fixed"))
-        seg = QHBoxLayout()
-        seg.addWidget(self.ck_mode_r)
-        seg.addWidget(self.ck_mode_f)
-        seg_w = QWidget()
-        seg_w.setObjectName("plain")
-        seg_w.setLayout(seg)
-        self.ck_start = QLineEdit(c["start"])
-        self.ck_end = QLineEdit(c["end"])
-        self.ck_fixed = QLineEdit(c["fixed"])
-        self.ck_cnt = QLineEdit(f"{c['per_day'][0]}~{c['per_day'][1]}")
-        self.ck_len = QLineEdit(f"{c['minutes'][0]}~{c['minutes'][1]}")
-        self.ck_kw = QLineEdit(c["keywords"])
-        self.ck_kw.setPlaceholderText("예: 다이어트 요리, 다이어트식단, 닭가슴살요리")
-
-        def pair(a_lab, a, b_lab, b):
-            g = QGridLayout()
-            g.addWidget(label(a_lab, "h3"), 0, 0)
-            g.addWidget(label(b_lab, "h3"), 0, 1)
-            g.addWidget(a, 1, 0)
-            g.addWidget(b, 1, 1)
-            w = QWidget()
-            w.setObjectName("plain")
-            w.setLayout(g)
-            return w
-        self.ck_rand_box = pair("하루 시작 시각", self.ck_start, "하루 끝 시각", self.ck_end)
-        self.ck_fix_box = QWidget()
-        self.ck_fix_box.setObjectName("plain")
-        fb = QVBoxLayout(self.ck_fix_box)
-        fb.setContentsMargins(0, 0, 0, 0)
-        fb.addWidget(label("돌릴 시각 (쉼표로 구분 · 매번 앞뒤 10분 안에서 흔들어요)", "h3"))
-        fb.addWidget(self.ck_fixed)
-        save = QPushButton("저장")
-        save.clicked.connect(self.ck_save)
-        left = card(label("쿠키작업 할 폰", "h2"), list_w,
-                    label("언제 돌릴까요?", "h2"), seg_w, self.ck_rand_box, self.ck_fix_box,
-                    pair("하루 몇 번 (폰마다)", self.ck_cnt, "한 번에 몇 분", self.ck_len),
-                    label("내 계정 주제·검색어 (2~5개, 쉼표로)", "h3"), self.ck_kw, save)
-
-        # 오른쪽: 실행
+        self.ck_list.setSpacing(8)
+        self.ck_mode = seg([("random", "🎲 무작위 시각에"), ("fixed", "🕘 시각을 직접 정해서")], c["mode"], lambda k: self.ck_set("mode", k))
+        self.ck_sh, self.ck_sm, self.ck_eh, self.ck_em = (small_edit(x) for x in (c["start"][:2], c["start"][3:], c["end"][:2], c["end"][3:]))
+        self.ck_n1, self.ck_n2 = small_edit(c["per_day"][0]), small_edit(c["per_day"][1])
+        self.ck_m1, self.ck_m2 = small_edit(c["minutes"][0]), small_edit(c["minutes"][1])
+        self.ck_par = small_edit(c["parallel"])
+        for e in (self.ck_sh, self.ck_sm, self.ck_eh, self.ck_em, self.ck_n1, self.ck_n2, self.ck_m1, self.ck_m2, self.ck_par):
+            e.editingFinished.connect(self.ck_save)
+        self.ck_rand = col(row(label("하루 시작 시각", "h3"), self.ck_sh, label("시", "sub"), self.ck_sm, label("분", "sub"), stretch=True),
+                           row(label("하루 끝 시각", "h3"), self.ck_eh, label("시", "sub"), self.ck_em, label("분", "sub"), stretch=True),
+                           label("이 시간 안에서만 돌아요. 시는 0~23(오후 3시 = 15). 자는 시간은 안 돌게 정해 두세요.", "small"),
+                           row(label("하루에 몇 번", "h3"), self.ck_n1, label("~", "sub"), self.ck_n2, label("번", "sub"), stretch=True),
+                           label("시작~끝 시각 사이에서 폰마다 시각을 무작위로 골라요. 횟수를 «3 ~ 3»처럼 같게 적으면 매일 3번, «2 ~ 4»면 그 사이에서 "
+                                 "날마다 달라져요.", "small"))
+        self.ck_fix_box = QVBoxLayout()
+        self.ck_fix_msg = label("", "small")
+        self.ck_fix = col(self._wrap(self.ck_fix_box), row(button("+ 회차 추가", self.ck_fix_add), stretch=True),
+                          label("적어 둔 시각마다 한 번씩 돌아요(쿠키작업을 켠 폰 전부). 시는 0~23(오후 3시 = 15).", "small"), self.ck_fix_msg)
+        left = card(label("쿠키작업 할 폰", "h2"), col(self.ck_list),
+                    label("언제 돌릴까요?", "h2"), self.ck_mode[0], self.ck_rand, self.ck_fix,
+                    row(label("한 번에 몇 분", "h3"), self.ck_m1, label("~", "sub"), self.ck_m2, label("분 (3~120)", "sub"), stretch=True),
+                    row(label("동시에 돌릴 폰 수", "h3"), self.ck_par, label("대 (1~10)", "sub"), stretch=True),
+                    note("💡 폰 화면이 켜져 있으면(내가 쓰는 중) 그 회차는 15~40분 뒤로 미뤄요.<br>🔈 폰 소리는 자동으로 가장 작게 줄여요.", "warn"))
         self.ck_pick = QComboBox()
-        test = QPushButton("▶ 2분 시험")
-        test.setObjectName("soft")
-        test.clicked.connect(lambda: self.cookie_run(self.ck_pick.currentData(), 2, True))
-        trow = QHBoxLayout()
-        trow.addWidget(self.ck_pick, 1)
-        trow.addWidget(test)
-        trow_w = QWidget()
-        trow_w.setObjectName("plain")
-        trow_w.setLayout(trow)
-        stop = QPushButton("■ 멈추기")
-        stop.clicked.connect(self.cookie_stop)
-        self.ck_auto = QPushButton()
-        self.ck_auto.setObjectName("soft")
-        self.ck_auto.clicked.connect(self.toggle_auto)
-        self.ck_plan = label("", "sub")
-        self.ck_log = QPlainTextEdit()
-        self.ck_log.setReadOnly(True)
-        self.ck_log.setObjectName("term")
-        self.ck_log.setMinimumHeight(300)
-        right = card(label("실행", "h2"), label("먼저 2분만 시험해 보세요", "h3"), trow_w, stop, self.ck_auto,
-                     label("쿠키작업 시작 → 처음엔 시키면 바로 돌아요. 시작을 눌러 두면 매일 정한 횟수만큼 "
-                           "시각을 바꿔 가며 돌려요. 폰을 쓰는 중이면 건너뛰고, 끝나면 앱을 닫고 화면을 꺼요.", "small"),
-                     self.ck_plan, self.ck_log)
+        self.ck_go = button("🍪 쿠키작업 시작", self.ck_toggle, "big")
+        self.ck_now = button("⚡ 지금 바로 시작", lambda: self.ck_start(now=True), "soft")
+        self.ck_plan_l = label("", "sub")
+        self.ck_log = term(300)
+        right = col(card(label("실행", "h2"), label("먼저 2분만 시험해 보세요", "h3"),
+                         row(self.ck_pick, button("▶ 2분 시험", lambda: self.cookie_run(self.ck_pick.currentData(), 2, True), "soft")),
+                         label("폰 화면이 켜지고 인스타가 열려 릴스가 넘어가면 성공이에요. 2분 뒤 스스로 꺼져요.", "small"),
+                         self.ck_go, self.ck_now,
+                         label("<b>쿠키작업 시작</b> = 정해진 시각이 되면 돌아요. <b>지금 바로 시작</b> = 첫 회차를 지금 바로 돌리고(잘 되는지 바로 보여요) "
+                               "나머지는 정해진 대로 돌아요. 한 번 시작하면 <b>매일</b> 알아서 돌고, <b>이 프로그램을 끄면 같이 멈춰요</b> "
+                               "(컴퓨터도 켜 둬야 해요).", "small"),
+                         self.ck_plan_l),
+                    self.sched_card("cookie"), card(label("진행 기록", "h2"), self.ck_log), spacing=16)
         cols = QHBoxLayout()
-        cols.setSpacing(18)
+        cols.setSpacing(16)
         cols.addWidget(left, 1)
         cols.addWidget(right, 1)
-        cols_w = QWidget()
-        cols_w.setObjectName("plain")
-        cols_w.setLayout(cols)
-
-        self.ck_worker = None
-        self.ck_queue: list = []
         self.ck_timer = QTimer(self)
         self.ck_timer.timeout.connect(self.cookie_tick)
         self.ck_timer.start(30000)
-        self.ck_set_mode(c["mode"], save=False)
-        self.update_auto()
-        return page(label("쿠키작업", "h1"),
-                    label("등록한 폰으로 하루 여러 번, 사람처럼 릴스를 보고 가끔 좋아요를 눌러요. "
-                          "새 계정은 만든 뒤 2~3일은 게시물 없이 이것만 돌리세요.", "sub"),
-                    label("⚠️ 인스타는 자동 조작을 금지해요. 계정이 제한될 수 있어요. "
-                          "매일 자동은 이 프로그램이 켜져 있는 동안만 돌아가요.", "warn"),
-                    cols_w)
+        self.ck_draw()
+        return page(label("🍪 쿠키작업 — 계정 키우기", "h1"),
+                    label("등록한 폰으로 하루 여러 번 릴스를 보고 가끔 좋아요를 눌러요. 처음 값: 하루 2~4번, 한 번에 18~32분.", "sub"), cols)
 
-    def ck_set_mode(self, mode, save=True):
-        self.ck_mode_r.setChecked(mode == "random")
-        self.ck_mode_f.setChecked(mode == "fixed")
-        self.ck_rand_box.setVisible(mode == "random")
-        self.ck_fix_box.setVisible(mode == "fixed")
-        if save:
-            self.ck_cfg()["mode"] = mode
-            save_settings(self.s)
-            self.ck_day = ""
-
-    def ck_render_phones(self):
+    def ck_draw(self):
         c = self.ck_cfg()
-        while self.ck_list.count():
-            w = self.ck_list.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
+        for k, b in self.ck_mode[1].items():
+            b.setChecked(k == c["mode"])
+        self.ck_rand.setVisible(c["mode"] == "random")
+        self.ck_fix.setVisible(c["mode"] == "fixed")
+        for e, v in ((self.ck_sh, c["start"][:2]), (self.ck_sm, c["start"][3:]), (self.ck_eh, c["end"][:2]), (self.ck_em, c["end"][3:]),
+                     (self.ck_n1, c["per_day"][0]), (self.ck_n2, c["per_day"][1]), (self.ck_m1, c["minutes"][0]),
+                     (self.ck_m2, c["minutes"][1]), (self.ck_par, c["parallel"])):
+            e.setText(str(v))
+        clear(self.ck_fix_box)
+        for i, t in enumerate(c["fixed"]):
+            hh, mm = small_edit(int(t[:2])), small_edit(t[3:])
+            for e in (hh, mm):
+                e.editingFinished.connect(self.ck_fix_save)
+            d = button("지우기", lambda i=i: self.ck_fix_del(i))
+            d.setObjectName("danger")
+            self.ck_fix_box.addWidget(row(label(f"{i + 1}회차", "h3"), hh, label("시", "sub"), mm, label("분", "sub"), d, stretch=True))
+        clear(self.ck_list)
         self.ck_pick.clear()
-        ok = [d for d in getattr(self, "phones", []) if d.state == "device"]
-        if not ok:
-            self.ck_list.addWidget(label("연결된 폰이 없어요. 위 «폰 연결»에서 먼저 연결하세요.", "sub"))
-        for n, d in enumerate(ok, 1):
-            pc = c["phones"].setdefault(d.serial, {"name": f"폰{n}", "on": True, "account": "", "created": ""})
-            self.ck_pick.addItem(pc["name"], d.serial)
-            row = QFrame()
-            row.setObjectName("prow")
-            row.setMinimumHeight(150)
-            g = QGridLayout(row)
-            g.addWidget(label("📱", wrap=False), 0, 0, 2, 1)
-            name = QLineEdit(pc["name"])
-            name.setFixedWidth(150)
-            g.addWidget(name, 0, 1)
-            g.addWidget(label(f"{d.model} · {d.serial}" + ("" if d.has_ig else " · 인스타 앱 없음"), "small"), 1, 1)
-            acc = QLineEdit(pc["account"])
-            acc.setPlaceholderText("계정 @아이디")
-            made = QLineEdit(pc["created"])
-            made.setPlaceholderText("만든 날 예: 12-16")
-            g.addWidget(acc, 0, 2)
-            g.addWidget(made, 1, 2)
-            tog = QCheckBox("쿠키작업")
-            tog.setObjectName("toggle")
-            tog.setChecked(pc["on"])
-            g.addWidget(tog, 0, 3, 2, 1)
-            days = self.ck_days(pc["created"])
-            if days is not None:
-                g.addWidget(label(f"만든 지 {days}일째 — " + ("아직 게시물은 올리지 마세요" if days <= 3 else "이제 올려도 돼요"),
-                                  "small"), 2, 1, 1, 3)
+        reg = self.s.get("phones", {})
+        if not reg:
+            self.ck_list.addWidget(label("등록한 폰이 없어요. «📱 폰 연결»에서 먼저 등록해 주세요.", "sub"))
+        for ser, p in reg.items():
+            self.ck_pick.addItem(p["name"], ser)
+            f = QFrame()
+            f.setObjectName("prow")
+            h = QHBoxLayout(f)
+            h.addWidget(label("📱", "h2", wrap=False))
+            v = QVBoxLayout()
+            v.addWidget(label(f"<b>{p['name']}</b>"))
+            v.addWidget(label(f"{ser} · " + ("잠금 PIN 있음" if p.get("pin") else "잠금 PIN 없음"), "small"))
+            h.addLayout(v, 1)
+            h.addWidget(toggle("쿠키작업", c["phones"].get(ser, {}).get("on", True), lambda on, s=ser: self.ck_phone(s, on)))
+            self.ck_list.addWidget(f)
+        running = bool(self.s.get("cookie_auto"))
+        self.ck_go.setText("■ 멈추기" if running else "🍪 쿠키작업 시작")
+        self.ck_go.setObjectName("stop" if running else "big")
+        self.ck_go.setStyleSheet("")
+        self.ck_show_next()
 
-            def keep(_=None, ser=d.serial, nm=name, ac=acc, md=made, tg=tog):
-                c["phones"][ser].update(name=nm.text().strip() or ser, account=ac.text().strip(),
-                                        created=md.text().strip(), on=tg.isChecked())
-                save_settings(self.s)
-                self.ck_day = ""
-            for w in (name, acc, made):
-                w.editingFinished.connect(keep)
-            tog.toggled.connect(keep)
-            self.ck_list.addWidget(row)
-        self.ck_list_w.setMinimumHeight(max(60, len(ok) * 172))
+    def ck_refresh(self):
+        self.ck_draw()
 
-    @staticmethod
-    def ck_days(created: str):
-        m = __import__("re").match(r"(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$", created.strip())
-        if not m:
-            return None
-        y = int(m.group(1) or time.strftime("%Y"))
-        t = time.mktime((y, int(m.group(2)), int(m.group(3)), 0, 0, 0, 0, 0, -1))
-        return int((time.time() - t) // 86400) + 1
+    def ck_phone(self, serial, on):
+        self.ck_cfg()["phones"][serial] = {"on": on}
+        self.ck_changed()
+
+    def ck_set(self, key, val):
+        self.ck_cfg()[key] = val
+        self.ck_changed()
+
+    def ck_changed(self):
+        save_settings(self.s)
+        self.ck_day = ""                       # 돌고 있으면 오늘 남은 계획을 새 설정으로 다시 짠다
+        self.ck_draw()
+        self.sched_changed("cookie")
 
     def ck_save(self):
         c = self.ck_cfg()
+        sh, sm = num(self.ck_sh.text(), 7, 0, 23), num(self.ck_sm.text(), 0, 0, 59)
+        eh, em = num(self.ck_eh.text(), 23, 0, 23), num(self.ck_em.text(), 30, 0, 59)
+        n1, n2 = num(self.ck_n1.text(), 2, 1, 10), num(self.ck_n2.text(), 4, 1, 10)
+        m1, m2 = num(self.ck_m1.text(), 18, 3, 120), num(self.ck_m2.text(), 32, 3, 120)
+        c.update(start=f"{sh:02d}:{sm:02d}", end=f"{eh:02d}:{em:02d}", per_day=[min(n1, n2), max(n1, n2)], minutes=[min(m1, m2), max(m1, m2)],
+                 parallel=num(self.ck_par.text(), 3, 1, 10))
+        self.ck_changed()
 
-        def rng(txt, lo, hi):
-            nums = [int(x) for x in __import__("re").findall(r"\d+", txt)][:2] or [lo]
-            a, b = nums[0], nums[-1]
-            return [max(lo, min(a, b)), min(hi, max(a, b))]
+    def ck_fix_ok(self, times: list[str]) -> str:
+        gap = self.ck_cfg()["minutes"][1] + 15
+        mins = sorted(int(t[:2]) * 60 + int(t[3:]) for t in times)
+        for a, b in zip(mins, mins[1:]):
+            if b - a <= gap:
+                return f"회차 사이는 «한 번 길이 + 15분»({gap}분)보다 넘게 띄워 주세요."
+        return ""
 
-        def hm(txt):
-            m = __import__("re").match(r"\s*(\d{1,2})(?::(\d{2}))?\s*$", txt)
-            return f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}" if m and int(m.group(1)) < 24 else None
-        times = [hm(x) for x in self.ck_fixed.text().split(",") if x.strip()]
-        if None in times or (hm(self.ck_start.text()) is None) or (hm(self.ck_end.text()) is None):
-            QMessageBox.warning(self, "쿠키작업", "시각은 «10:00» 처럼 적어 주세요.")
+    def ck_fix_save(self):
+        times = []
+        for i in range(self.ck_fix_box.count()):
+            edits = self.ck_fix_box.itemAt(i).widget().findChildren(QLineEdit)
+            times.append(f"{num(edits[0].text(), 9, 0, 23):02d}:{num(edits[1].text(), 0, 0, 59):02d}")
+        why = self.ck_fix_ok(times)
+        self.ck_fix_msg.setText(("⚠️ " + why) if why else "")
+        if not why:
+            self.ck_cfg()["fixed"] = sorted(times)
+            self.ck_changed()
+
+    def ck_fix_add(self):
+        c = self.ck_cfg()
+        if len(c["fixed"]) >= 10:
+            self.ck_fix_msg.setText("회차는 10개까지예요.")
             return
-        c.update(start=hm(self.ck_start.text()), end=hm(self.ck_end.text()), fixed=", ".join(times),
-                 per_day=rng(self.ck_cnt.text(), 1, 6), minutes=rng(self.ck_len.text(), 2, 60),
-                 keywords=self.ck_kw.text().strip())
-        save_settings(self.s)
-        self.ck_cnt.setText(f"{c['per_day'][0]}~{c['per_day'][1]}")
-        self.ck_len.setText(f"{c['minutes'][0]}~{c['minutes'][1]}")
-        self.ck_day = ""
-        self.ck_say("설정 저장")
-        self.cookie_tick()
+        last = max((int(t[:2]) * 60 + int(t[3:]) for t in c["fixed"]), default=8 * 60)
+        nxt = min(23 * 60 + 59, last + c["minutes"][1] + 30)
+        times = c["fixed"] + [f"{nxt // 60:02d}:{nxt % 60:02d}"]
+        why = self.ck_fix_ok(times)
+        if why:
+            self.ck_fix_msg.setText("⚠️ 오늘 안에 더 넣을 자리가 없어요. " + why)
+            return
+        c["fixed"] = sorted(times)
+        self.ck_changed()
 
-    def open_cookie(self):
-        self.go(self.cookie_pg)
-        self.refresh_phones()
-        self.ck_render_phones()
+    def ck_fix_del(self, i):
+        self.ck_cfg()["fixed"].pop(i)
+        self.ck_changed()
 
     def ck_say(self, msg):
-        self.ck_log.appendPlainText(time.strftime("%m-%d %H:%M:%S ") + msg)
+        color = "#22C55E" if msg.startswith(("끝", "✅")) or " 끝:" in msg else ("#F87171" if ("❌" in msg or "못" in msg) else "")
+        safe = (stamp() + msg).replace("&", "&amp;").replace("<", "&lt;")
+        self.ck_log.appendHtml(f'<span style="color:{color}">{safe}</span>' if color else safe)
 
-    def ck_name(self, serial):
-        return self.ck_cfg()["phones"].get(serial, {}).get("name", serial)
+    def ck_toggle(self):
+        if self.s.get("cookie_auto"):
+            self.ck_stop_all()
+        else:
+            self.ck_start()
 
-    def cookie_run(self, serial, minutes, force):
-        if self.ck_worker:
-            self.ck_say("이미 돌아가는 중이에요.")
-            return
-        if not serial:
-            QMessageBox.information(self, "쿠키작업", "연결된 폰이 없어요. «폰 연결»을 먼저 해 주세요.")
-            return
-        self.ck_cur = serial
-        self.ck_say(f"{self.ck_name(serial)} 시작 ({minutes:.0f}분)")
-        self.ck_thread = QThread()
-        self.ck_worker = CookieWorker(serial, self.ck_cfg()["keywords"], minutes, force)
-        self.ck_worker.moveToThread(self.ck_thread)
-        self.ck_thread.started.connect(self.ck_worker.run)
-        self.ck_worker.log.connect(lambda m: self.ck_say(f"{self.ck_name(self.ck_cur)} {m}"))
-        self.ck_worker.done.connect(self.cookie_done)
-        self.ck_thread.start()
-
-    def cookie_done(self, msg):
-        self.ck_say(f"{self.ck_name(self.ck_cur)} {msg}")
-        self.ck_thread.quit()
-        self.ck_thread.wait()
-        self.ck_worker = None
-
-    def cookie_stop(self):
-        if self.ck_worker:
-            self.ck_worker.halt = True
-            self.ck_say("멈추는 중…")
-
-    def toggle_auto(self):
-        self.s["cookie_auto"] = not self.s.get("cookie_auto")
+    def ck_start(self, now: bool = False, quiet: bool = False) -> tuple[bool, str]:
+        c = self.ck_cfg()
+        on = [s for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True)]
+        if not on:
+            msg = "쿠키작업을 켠 등록 폰이 없어요"
+            if not quiet:
+                QMessageBox.information(self, "쿠키작업", msg + ". «📱 폰 연결»에서 등록하고 스위치를 켜 주세요.")
+            return False, msg
+        if self.s.get("cookie_auto") and not now:
+            return True, "쿠키작업이 이미 돌고 있어요"
+        self.s["cookie_auto"] = True
         save_settings(self.s)
         self.ck_day = ""
-        self.update_auto()
-        self.ck_say("매일 자동 시작" if self.s["cookie_auto"] else "매일 자동 멈춤")
-        self.cookie_tick()
+        self.ck_say("쿠키작업 시작" + (" — 첫 회차는 지금 바로" if now else ""))
+        self.cookie_tick(first_now=now)
+        self.ck_draw()
+        return True, "쿠키작업을 시작했어요"
 
-    def update_auto(self):
-        on = self.s.get("cookie_auto")
-        self.ck_auto.setText("⏸ 매일 자동 멈추기" if on else "⚡ 지금 바로 시작 (매일 자동)")
-        if not on:
-            self.ck_plan.setText("매일 자동이 꺼져 있어요.")
+    def ck_stop_all(self):
+        self.s["cookie_auto"] = False
+        save_settings(self.s)
+        self.ck_queue = []
+        for _th, wk in self.ck_runs.values():
+            wk.halt = True
+        self.ck_say("쿠키작업 멈춤")
+        self.ck_draw()
 
-    def cookie_tick(self):
+    def ck_show_next(self):
+        if not self.s.get("cookie_auto"):
+            self.ck_plan_l.setText("쿠키작업이 꺼져 있어요.")
+            return
+        nxt = self.ck_queue[0] if self.ck_queue else None
+        now_run = ", ".join(self.phone_name(s) for s in self.ck_runs)
+        self.ck_plan_l.setText(("지금 도는 폰: " + now_run + " · " if now_run else "") +
+                               (f"다음 차례: {self.phone_name(nxt[1])} " + time.strftime("%H:%M", time.localtime(nxt[0])) if nxt else "오늘 차례는 끝났어요."))
+
+    def cookie_run(self, serial, minutes, force):
+        if not serial:
+            QMessageBox.information(self, "쿠키작업", "등록한 폰이 없어요. «📱 폰 연결»을 먼저 해 주세요.")
+            return
+        if serial in self.ck_runs:
+            self.ck_say(f"{self.phone_name(serial)} 은(는) 이미 돌아가는 중이에요.")
+            return
+        self.ck_say(f"{self.phone_name(serial)} 시작 ({minutes:.0f}분)")
+        th = QThread()
+        wk = CookieWorker(serial, minutes, force, self.s.get("phones", {}).get(serial, {}).get("pin", ""))
+        wk.moveToThread(th)
+        th.started.connect(wk.run)
+        wk.log.connect(self.ck_wlog)
+        wk.done.connect(self.cookie_done)
+        if force and minutes <= 2:
+            self.ck_tests.add(serial)
+        self.ck_runs[serial] = (th, wk)
+        th.start()
+        self.ck_show_next()
+
+    def ck_wlog(self, serial, msg):
+        self.ck_say(f"{self.phone_name(serial)} {msg}")
+
+    def cookie_done(self, serial, msg):
+        test = serial in self.ck_tests
+        self.ck_tests.discard(serial)
+        th, _wk = self.ck_runs.pop(serial)
+        th.quit()
+        th.wait()
+        if msg == phone.IN_USE and self.s.get("cookie_auto"):
+            later = time.time() + random.uniform(15, 40) * 60
+            self.ck_queue.append((later, serial, random.uniform(*self.ck_cfg()["minutes"])))
+            self.ck_queue.sort()
+            self.ck_say(f"{self.phone_name(serial)} {msg} — " + time.strftime("%H:%M", time.localtime(later)) + " 로 미뤘어요")
+        else:
+            self.ck_say(f"{self.phone_name(serial)} {msg}")
+        if test and msg.startswith("끝"):
+            self.s["cookie_tested"] = True
+            save_settings(self.s)
+        self.ck_show_next()
+
+    def cookie_tick(self, first_now: bool = False):
         if not self.s.get("cookie_auto"):
             return
         c = self.ck_cfg()
         today = time.strftime("%Y-%m-%d")
-        if getattr(self, "ck_day", "") != today:
+        if self.ck_day != today:
             self.ck_day = today
             try:
-                live = {d.serial for d in phone.devices() if d.state == "device" and d.has_ig}
+                live = {d.serial for d in phone.devices() if d.state == "device"} if phone.adb_path() else set()
             except phone.PhoneError:
                 live = set()
-            serials = [s for s, p in c["phones"].items() if p.get("on") and s in live]
+            serials = [s for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True) and s in live]
+            off = [self.phone_name(s) for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True) and s not in live]
+            if off:
+                self.ck_say("❌ 연결 안 된 폰은 오늘 계획에서 뺐어요: " + ", ".join(off))
             h = lambda t: int(t[:2]) + int(t[3:]) / 60  # noqa: E731
-            fixed = [x.strip() for x in c["fixed"].split(",") if x.strip()] if c["mode"] == "fixed" else None
-            now = time.time()
-            lt = time.localtime(now)
-            start = max(h(c["start"]), lt.tm_hour + lt.tm_min / 60 + 0.1)   # 오늘은 지금 이후로만 잡는다
-            self.ck_queue = [x for x in phone.plan_day(serials, tuple(c["per_day"]), start, max(start, h(c["end"])),
-                                                       tuple(c["minutes"]), fixed) if x[0] > now]
-            self.ck_say("오늘 계획: " + (", ".join(f"{self.ck_name(s)} " + time.strftime("%H:%M", time.localtime(t))
-                                                 + f"({m:.0f}분)" for t, s, m in self.ck_queue) or "남은 차례 없음"))
-        nxt = self.ck_queue[0] if self.ck_queue else None
-        self.ck_plan.setText(f"다음 차례: {self.ck_name(nxt[1])} " + time.strftime("%H:%M", time.localtime(nxt[0]))
-                             if nxt else "오늘 차례는 끝났어요.")
-        if nxt and time.time() >= nxt[0] and not self.ck_worker:
-            self.ck_queue.pop(0)
-            self.cookie_run(nxt[1], nxt[2], False)
+            lt = time.localtime()
+            start = max(h(c["start"]), lt.tm_hour + lt.tm_min / 60 + 0.05)     # 오늘은 지금 이후로만 잡는다
+            plan = phone.plan_day(serials, tuple(c["per_day"]), start, max(start, h(c["end"])), tuple(c["minutes"]),
+                                  c["fixed"] if c["mode"] == "fixed" else None, c["parallel"])
+            self.ck_queue = [x for x in plan if x[0] > time.time() - 60]
+            by = {}
+            for t, s, m in self.ck_queue:
+                by.setdefault(s, []).append(time.strftime("%H:%M", time.localtime(t)) + f"({m:.0f}분)")
+            self.ck_say("오늘 계획: " + ("; ".join(f"{self.phone_name(s)} " + ",".join(v) for s, v in by.items()) or "남은 차례 없음"))
+        if first_now and self.ck_queue:
+            t, s, m = self.ck_queue.pop(0)
+            self.ck_queue.insert(0, (time.time(), s, m))
+        now = time.time()
+        for item in list(self.ck_queue):
+            if item[0] > now or len(self.ck_runs) >= c["parallel"]:
+                continue
+            if item[1] in self.ck_runs:
+                continue
+            self.ck_queue.remove(item)
+            self.cookie_run(item[1], item[2], False)
+        self.ck_show_next()
 
     # ---------- 업데이트 ----------
     def run_update(self, apply, manual=False):
@@ -1609,7 +1808,6 @@ class Main(QMainWindow):
             return
         self.upd_manual = manual
         self.upd_btn.setEnabled(False)
-        self.upd_btn.setText("⏳ 받는 중…" if apply else "⏳ 확인 중…")
         self.upd_thread = QThread()
         self.upd_worker = UpdWorker(apply)
         self.upd_worker.moveToThread(self.upd_thread)
@@ -1618,7 +1816,7 @@ class Main(QMainWindow):
         self.upd_thread.start()
 
     def do_update(self):
-        if self.ck_worker or getattr(self, "busy", False):
+        if self.ck_runs or self.busy or self.pu_running or self.pc_running:
             QMessageBox.information(self, "업데이트", "지금 돌아가는 작업이 끝난 뒤에 눌러 주세요.")
             return
         self.run_update(bool(getattr(self, "upd_new", 0)), manual=True)
@@ -1630,7 +1828,7 @@ class Main(QMainWindow):
         self.upd_btn.setEnabled(True)
         ver_now = updater.version()
         if err:
-            self.upd_btn.setText("⬇ 업데이트")
+            self.upd_btn.setText("v" + ver_now)
             self.upd_btn.setToolTip("업데이트 확인 실패: " + err)
             if self.upd_manual:
                 QMessageBox.warning(self, "업데이트", "업데이트를 확인하지 못했어요.\n" + err)
@@ -1641,15 +1839,11 @@ class Main(QMainWindow):
             QApplication.quit()
             return
         self.upd_new = n
-        if n:
-            self.upd_btn.setText(f"🔔 새 버전 받기 ({n})")
-            self.upd_btn.setStyleSheet("QPushButton{background:#F59E0B;color:white;border:none;}")
-        else:
-            self.upd_btn.setText("✅ 최신 버전")
-            self.upd_btn.setStyleSheet("")
-            if self.upd_manual:
-                QMessageBox.information(self, "업데이트", f"이미 최신 버전이에요.\n({ver_now})")
+        self.upd_btn.setText(f"🔔 새 버전 받기 ({n})" if n else "v" + ver_now)
         self.upd_btn.setToolTip(f"지금 버전: {ver_now}")
+        if self.upd_manual and not n:
+            QMessageBox.information(self, "업데이트", f"이미 최신 버전이에요.\n({ver_now})")
+
 
 def main():
     app = QApplication(sys.argv)

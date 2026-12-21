@@ -18,7 +18,7 @@ from .tunnel import Tunnel, TunnelError
 API = "https://graph.instagram.com/v23.0"
 MAX_ITEMS = 10          # 공식 API 캐러셀 최대 장수
 MAX_CAPTION = 2200      # 설명글 최대 글자 수
-MAX_TAGS = 30           # 해시태그 최대 개수
+MAX_TAGS = 5            # 해시태그는 5개까지만 올린다 (설명서 규칙)
 WAIT_LIMIT_S = 180      # 조각 준비 기다리는 최대 시간
 
 
@@ -75,7 +75,7 @@ def refresh_token(token: str) -> str:
 
 
 def make_caption(text: str) -> str:
-    """설명글을 인스타 규칙(2200자 · 해시태그 30개)에 맞춘다."""
+    """설명글을 규칙(2200자 · 해시태그 5개)에 맞춘다."""
     words, tags = [], 0
     for w in text.split(" "):
         if w.lstrip("\n").startswith("#"):
@@ -86,8 +86,8 @@ def make_caption(text: str) -> str:
     return " ".join(words).strip()[:MAX_CAPTION]
 
 
-def _wait_ready(cid: str, token: str) -> None:
-    end = time.time() + WAIT_LIMIT_S
+def _wait_ready(cid: str, token: str, limit: int = WAIT_LIMIT_S) -> None:
+    end = time.time() + limit
     while time.time() < end:
         st = _call("GET", f"{API}/{cid}", {"fields": "status_code", "access_token": token}).get("status_code")
         if st == "FINISHED":
@@ -102,39 +102,44 @@ def carousel_files(folder: Path) -> list[Path]:
     return sorted(folder.glob("[0-9][0-9]_*.jpg"))[:MAX_ITEMS]
 
 
-def publish_carousel(folder: Path, token: str, say: Callable[[str], None] = lambda m: None) -> str:
-    """결과 폴더의 캐러셀을 올리고 게시물 주소를 돌려준다. 올린 기록은 폴더에 남긴다."""
+def publish(post, token: str, say: Callable[[str], None] = lambda m: None, test: bool = False) -> str:
+    """PC 업로드 — 게시물(posts.Post: 사진 2~10장 캐러셀 또는 릴스 영상 하나)을 공식 API 로 올린다.
+
+    test=True 면 인스타에 조각까지 넘기고 «게시» 직전에 멈춘다(올라가지 않음). 돌려주는 값: 게시물 주소 또는 «시험 성공».
+    """
     token = token.strip()
-    done = folder / "인스타_업로드.json"
-    if done.is_file():
-        return json.loads(done.read_text("utf-8")).get("permalink", "")
-    files = carousel_files(folder)
-    if len(files) < 2:
-        raise UploadError("캐러셀은 그림이 2장 이상 있어야 올릴 수 있어요.")
     me = whoami(token)
     uid = me["user_id"]
-    cap_file = folder / "설명글.txt"
-    caption = make_caption(cap_file.read_text("utf-8")) if cap_file.is_file() else ""
-    children = []
+    caption = make_caption(post.caption) if post.caption else ""
+    files = [post.video] if post.reels else [f for f in post.images if f.suffix.lower() in (".jpg", ".jpeg")][:MAX_ITEMS]
+    if not post.reels and len(files) < 2:
+        raise UploadError("캐러셀은 JPG 사진이 2장 이상 있어야 올릴 수 있어요.")
     try:
         with Tunnel(files, say) as t:
-            for i, url in enumerate(t.urls, 1):
-                say(f"그림 넘기는 중… ({i}/{len(files)})")
-                r = _call("POST", f"{API}/{uid}/media", {"image_url": url, "is_carousel_item": "true",
+            if post.reels:
+                say("① 영상을 인스타로 넘기는 중")
+                r = _call("POST", f"{API}/{uid}/media", {"media_type": "REELS", "video_url": t.urls[0], "caption": caption,
                                                          "access_token": token})
-                children.append(r["id"])
-            for i, cid in enumerate(children, 1):
-                say(f"인스타가 그림을 받는 중… ({i}/{len(children)})")
-                _wait_ready(cid, token)
+                say("② 인스타가 영상을 처리하는 중 (몇 분 걸릴 수 있어요)")
+                _wait_ready(r["id"], token, limit=900)
+                cid = r["id"]
+            else:
+                children = []
+                for i, url in enumerate(t.urls, 1):
+                    say(f"① 사진 {len(files)}장을 넣는 중 ({i}/{len(files)})")
+                    children.append(_call("POST", f"{API}/{uid}/media", {"image_url": url, "is_carousel_item": "true",
+                                                                          "access_token": token})["id"])
+                for c in children:
+                    _wait_ready(c, token)
+                say("② 설명글 쓰고 캐러셀로 묶는 중")
+                r = _call("POST", f"{API}/{uid}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
+                                                         "caption": caption, "access_token": token})
+                _wait_ready(r["id"], token)
+                cid = r["id"]
     except TunnelError as exc:
         raise UploadError(str(exc)) from None
-    say("캐러셀로 묶는 중…")
-    r = _call("POST", f"{API}/{uid}/media", {"media_type": "CAROUSEL", "children": ",".join(children),
-                                             "caption": caption, "access_token": token})
-    _wait_ready(r["id"], token)
-    say("게시하는 중…")
-    pub = _call("POST", f"{API}/{uid}/media_publish", {"creation_id": r["id"], "access_token": token})
-    link = _call("GET", f"{API}/{pub['id']}", {"fields": "permalink", "access_token": token}).get("permalink", "")
-    done.write_text(json.dumps({"media_id": pub["id"], "permalink": link, "account": me.get("username"),
-                                "time": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False, indent=1), "utf-8")
-    return link
+    if test:
+        return "✅ 시험 성공 (게시 직전에 멈췄어요 — 올라가지 않았어요)"
+    say("공유 누름: " + post.name)
+    pub = _call("POST", f"{API}/{uid}/media_publish", {"creation_id": cid, "access_token": token})
+    return _call("GET", f"{API}/{pub['id']}", {"fields": "permalink", "access_token": token}).get("permalink", "")
