@@ -334,13 +334,16 @@ def upload_one(serial: str, post: posts.Post, *, pin: str = "", music: bool = Tr
             if d:
                 sc.tap(d)
         return "✅ 시험 성공"
-    sc.tap(share)
-    sc.pause(8, 12)
-    why = sc.blocked()
-    if why:
-        raise Blocked("인스타그램이 막았어요: " + why)
-    after = post_count(sc)
-    sc.snap("올린뒤")
+    try:
+        sc.tap(share)
+        sc.pause(8, 12)
+        why = sc.blocked()
+        if why:
+            raise Blocked("인스타그램이 막았어요: " + why)
+        after = post_count(sc)
+        sc.snap("올린뒤")
+    except phone.PhoneError as exc:              # 이미 올라갔을 수 있다 — 다시 올리면 같은 글이 두 번 올라간다
+        raise Blocked(f"«공유»를 누른 뒤 폰 연결이 끊겼어요({exc}). 올라갔는지 폰에서 확인해 주세요 — 두 번 올라가지 않게 다시 올리지 않았어요") from exc
     if before is not None and after is not None and after <= before:
         raise UploadFail(f"올린 뒤에도 게시물 수가 그대로예요 ({before}→{after})")
     return f"✅ 올라감 ({before}→{after})" if before is not None and after is not None else "✅ 올라감"
@@ -360,6 +363,9 @@ def upload_with_retry(serial: str, post: posts.Post, tries: int = 5, **kw) -> st
             if "멈추기" in str(exc):
                 raise
             log(f"❌ 실패 ({n}번째) 원인: {exc} → 인스타를 처음 화면으로 돌리고 다시")
-            phone._adb("shell", "am", "force-stop", phone.IG, serial=serial)
+            try:
+                phone._adb("shell", "am", "force-stop", phone.IG, serial=serial)
+            except phone.PhoneError as gone:     # 잠깐 끊긴 폰은 다음 시도에서 다시 확인한다
+                log(f"인스타를 닫지 못했어요: {gone}")
             time.sleep(3)
     raise UploadFail(str(last))

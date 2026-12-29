@@ -70,7 +70,23 @@ def _adb(*args: str, serial: str = "", timeout: int = 20) -> str:
                            timeout=timeout, creationflags=_FLAGS)
     except subprocess.TimeoutExpired as exc:
         raise PhoneError("폰이 응답하지 않아요.") from exc
+    if p.returncode != 0:
+        why = _link_error(p.stderr)
+        if why:
+            raise PhoneError(why)
     return p.stdout
+
+
+def _link_error(err: str) -> str:
+    """adb 가 «폰에 닿지 못했다»고 한 경우의 쉬운 말. 폰 안 명령이 실패한 것(파일 없음 등)은 빈 글."""
+    e = (err or "").lower()
+    if "unauthorized" in e or "still authorizing" in e:
+        return "폰에서 USB 디버깅을 아직 허용하지 않았어요. 폰 화면의 «허용»을 눌러 주세요."
+    if "device offline" in e:
+        return "폰 연결이 불안정해요. 케이블을 다시 꽂아 주세요."
+    if re.search(r"device '[^']*' not found|no devices/emulators found", e):
+        return "폰이 연결돼 있지 않아요. 케이블이나 무선 연결을 확인해 주세요."
+    return ""
 
 
 @dataclass
@@ -90,6 +106,14 @@ class Device:
         return f"{self.model or self.serial} — 연결됨 · {ig}"
 
 
+def states() -> dict[str, str]:
+    """지금 컴퓨터에 보이는 폰과 상태 {고유번호: device·unauthorized·offline}. 폰에 말을 걸지 않아 빠르다."""
+    if not adb_path():
+        return {}
+    rows = (line.split() for line in _adb("devices", timeout=10).splitlines()[1:])
+    return {r[0]: r[1] for r in rows if len(r) >= 2}
+
+
 def devices() -> list[Device]:
     out = _adb("devices")
     res = []
@@ -99,8 +123,11 @@ def devices() -> list[Device]:
             continue
         d = Device(parts[0], parts[1])
         if d.state == "device":
-            d.model = _adb("shell", "getprop", "ro.product.model", serial=d.serial).strip()
-            d.has_ig = IG in _adb("shell", "pm", "list", "packages", IG, serial=d.serial)
+            try:
+                d.model = _adb("shell", "getprop", "ro.product.model", serial=d.serial).strip()
+                d.has_ig = IG in _adb("shell", "pm", "list", "packages", IG, serial=d.serial)
+            except PhoneError:              # 살펴보는 사이에 빠진 폰 — 다른 폰 목록까지 막지 않는다
+                d.state = "offline"
         res.append(d)
     return res
 
@@ -200,32 +227,70 @@ def unlock(serial: str, pin: str = "") -> bool:
 
 IN_USE = "폰 화면이 켜져 있어요(쓰는 중)"
 
+# 쿠키작업 카테고리: 값 → (단추 글, 처음 검색어)
+TOPICS = {
+    "all": ("🌐 전체", ""),
+    "health": ("💪 시니어·건강", "시니어건강, 건강정보, 건강관리, 스트레칭"),
+    "celeb": ("🎤 연예·이슈", "연예뉴스, 연예인, 드라마, 예능"),
+    "life": ("🏠 생활 꿀팁", "생활꿀팁, 살림꿀팁, 정리수납, 청소꿀팁"),
+    "food": ("🍳 요리·맛집", "집밥, 요리레시피, 반찬, 맛집"),
+    "car": ("🚗 자동차", "자동차, 자동차관리, 신차, 운전꿀팁"),
+    "money": ("💰 재테크", "재테크, 절약, 부업, 경제공부"),
+    "story": ("🥹 감동·사연", "감동, 감동실화, 사연, 강아지"),
+    "custom": ("✏️ 직접 입력", ""),
+}
+
+
+def tag_words(topic: str) -> list[str]:
+    """«집밥, 요리 레시피» → [집밥, 요리레시피] (태그에는 띄어쓰기와 # 가 없다)."""
+    out = [re.sub(r"[\s#]+", "", w) for w in re.split(r"[,/·\n]+", topic or "")]
+    return list(dict.fromkeys(w for w in out if w))
+
 
 def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
             stop: Callable[[], bool] = lambda: False, force: bool = False, pin: str = "") -> str:
-    """쿠키작업 한 번. 돌려주는 값은 한 줄 결과."""
+    """쿠키작업 한 번. 돌려주는 값은 한 줄 결과.
+    topic(쉼표로 여러 개)이 있으면 그 태그 글을 먼저 둘러보고, 릴스를 보는 중간중간에도 다시 둘러본다."""
     if not force and in_use(serial):
         return IN_USE
     h = Hand(serial, log, stop)
     if not unlock(serial, pin):
         return "잠금을 못 풀었어요 — «폰 연결 → 등록한 폰»의 잠금 PIN 이 폰 비밀번호와 같은지 봐 주세요"
     h.sh("cmd", "media_session", "volume", "--stream", "3", "--set", "0")  # 소리 0
-    words = [w for w in re.split(r"[,/·\n]+", topic or "") if w.strip()]
-    tag = re.sub(r"\s+", "", random.choice(words)) if words else ""
-    if tag and random.random() < 0.6:
+    tags = tag_words(topic)
+    t0 = time.time()
+    end = t0 + minutes * 60
+    seen = likes = looked = 0
+
+    def look_tag():
+        tag = tags[looked % len(tags)]
         log(f"#{tag} 태그 둘러보기")
         _open(serial, f"https://www.instagram.com/explore/tags/{urllib.parse.quote(tag)}/")
         h.wait(3, 6)
-        for _ in range(random.randint(2, 5)):
+        for _ in range(random.randint(3, 6)):
+            if time.time() >= end or h.stop():
+                break
             h.swipe_up()
             h.wait(1.5, 5)
+
+    def open_reels():
+        _open(serial, "https://www.instagram.com/reels/")
+        h.wait(3, 6)
+
+    if tags:
+        random.shuffle(tags)
+        look_tag()
+        looked += 1
     log("릴스 보기 시작")
-    _open(serial, "https://www.instagram.com/reels/")
-    h.wait(3, 6)
-    t0 = time.time()
-    end = t0 + minutes * 60
-    seen = likes = 0
+    open_reels()
+    next_tag = random.randint(5, 9)
     while time.time() < end and not h.stop():
+        if tags and seen >= next_tag:
+            look_tag()
+            looked += 1
+            next_tag = seen + random.randint(5, 9)
+            open_reels()
+            continue
         seen += 1
         r = random.random()
         if r < 0.30:
@@ -254,7 +319,7 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
         h.swipe_up()
     h.sh("am", "force-stop", IG)
     h.sh("input", "keyevent", "223")                       # 화면 끄기
-    return f"끝: {(time.time() - t0) / 60:.0f}분, 릴스 {seen}개, 좋아요 {likes}"
+    return f"끝: {(time.time() - t0) / 60:.0f}분, 릴스 {seen}개, 좋아요 {likes}" + (f", 태그 {looked}번" if tags else "")
 
 
 # ---------- 하루 일정 ----------

@@ -36,6 +36,12 @@ QFrame#prow QLineEdit {{ min-height: 30px; font-size: 16px; padding: 4px 10px; b
 QWidget#plain {{ background: transparent; }}
 QPushButton#seg {{ padding: 10px; font-size: 17px; }}
 QPushButton#seg:checked {{ border: 2px solid {G}; background: #F3EEFF; color: {G}; }}
+QPushButton#topic {{ background: white; border: 2px solid #D5D8E1; border-radius: 14px; padding: 14px 8px; font-size: 18px; font-weight: 700; }}
+QPushButton#topic:hover {{ border: 2px solid {G}; }}
+QPushButton#topic:checked {{ background: {G}; border: 2px solid {G}; color: white; }}
+QMenu {{ background: white; border: 1px solid #D5D8E1; padding: 6px; font-size: 18px; }}
+QMenu::item {{ padding: 10px 22px; border-radius: 8px; }}
+QMenu::item:selected {{ background: #F3EEFF; color: {G}; }}
 QPushButton#soft {{ background: #F3EEFF; border: 1px solid #DCCFFD; color: {G}; }}
 QCheckBox#toggle {{ background: white; font-size: 17px; font-weight: 700; spacing: 10px; }}
 QCheckBox#toggle::indicator {{ width: 48px; height: 26px; border-radius: 13px; background: #D1D5DB; }}

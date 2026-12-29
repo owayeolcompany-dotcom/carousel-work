@@ -23,7 +23,9 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 -m pip install --upgrade -r requirements.txt
+PY=python3
+[ -x .venv/bin/python ] && PY=.venv/bin/python
+"$PY" -m pip install --upgrade -r requirements.txt
 if [ $? -ne 0 ]; then
   echo "패키지 설치 중 오류가 발생했습니다."
   read -r -p "엔터를 누르면 닫힙니다..."

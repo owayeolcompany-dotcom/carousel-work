@@ -1,0 +1,96 @@
+# 윈도우·맥에서 설치와 쿠키작업이 되는지 확인한다 (가짜 adb — 진짜 폰은 쓰지 않는다)
+name: 윈도우·맥 확인
+on:
+  push:
+    branches: [main, "check/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q -r requirements.txt
+      - name: 쿠키작업 회귀 검사
+        run: python test_cookie.py
+      - name: 폰 연결 도구(adb) 받아서 실행
+        run: python -c "from studio import phone; print(phone.install_adb()); print(phone._adb('version')); print('폰:', phone.states())"
+      - name: 프로그램이 실제로 켜지는지 (15초)
+        run: |
+          python app.py & P=$!
+          sleep 15
+          kill -0 $P && echo "켜져 있음" && kill $P
+      - name: 화면 캡처
+        run: |
+          mkdir -p shots
+          python - <<'PY'
+          import os, sys
+          os.environ["QT_QPA_PLATFORM"] = "cocoa" if sys.platform == "darwin" else "windows"
+          sys.path.insert(0, ".")
+          import unittest
+          import app
+          import test_cookie as t
+          t.QT.setStyleSheet(app.QSS)
+          t.QT.setFont(app.QFont(app._UI_FONT, 12))
+
+          class Shot(t.Screen):
+              def runTest(self):
+                  w = self.make()
+                  w.ck_topic_b["celeb"].click()
+                  w.resize(1400, 1700)
+                  w.show()
+                  for _ in range(10):
+                      t.QT.processEvents()
+                  assert w.grab().save(f"shots/{sys.platform}.png")
+                  w.hide()
+          r = unittest.TextTestRunner().run(Shot())
+          sys.stdout.flush()
+          os._exit(not r.wasSuccessful())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+  install:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 맥 처음설치 파일 그대로 실행
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Desktop
+          ./설치파일/맥/처음설치_맥.command < /dev/null || true
+          cd ~/Desktop/carousel-work
+          .venv/bin/python test_cookie.py
+      - name: 윈도우 처음설치 파일 그대로 실행
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\Desktop" | Out-Null
+          "" | cmd /c "설치파일\윈도우\처음설치_윈도우.bat"
+          Set-Location "$env:USERPROFILE\Desktop\carousel-work"
+          $env:PYTHONUTF8 = "1"
+          python test_cookie.py

@@ -329,6 +329,13 @@ class SchedMixin:
 
     def sched_login_start(self, on: bool):
         r = self.sched_root()
+        if os.name != "nt":
+            r["login_start"] = False
+            save_settings(self.s)
+            if on:
+                QMessageBox.information(self, "자동 시작", "컴퓨터를 켤 때 같이 켜기는 윈도우에서만 돼요. 맥은 «시스템 설정 → 일반 → 로그인 항목»에 "
+                                        "«인스타 캐러셀»을 넣어 주세요.")
+            return
         try:
             import winreg
             key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)

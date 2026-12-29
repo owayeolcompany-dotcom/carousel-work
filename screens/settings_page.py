@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
@@ -177,6 +178,8 @@ class SettingsMixin:
                 done.append("cloudflared")
             if not st[TOOLS[4]]:
                 say("영상 도구(ffmpeg) 설치 중… (몇 분 걸려요)")
+                if sys.platform == "darwin":
+                    raise RuntimeError("맥에서는 터미널에 «brew install ffmpeg» 를 넣어 설치해 주세요. (brew 가 없으면 https://brew.sh 에서 먼저 설치)")
                 if not shutil.which("winget"):
                     raise RuntimeError("영상 도구를 설치할 수 없어요(winget 없음). https://ffmpeg.org 에서 받아 주세요.")
                 p = subprocess.run(["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--silent", "--accept-package-agreements",

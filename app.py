@@ -10,8 +10,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, QThread, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget, QToolButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,14 +62,14 @@ class CookieWorker(QObject):
     log = Signal(str, str)          # 폰, 글
     done = Signal(str, str)         # 폰, 결과
 
-    def __init__(self, serial, minutes, force, pin):
+    def __init__(self, serial, minutes, force, pin, topic=""):
         super().__init__()
-        self.serial, self.minutes, self.force, self.pin = serial, minutes, force, pin
+        self.serial, self.minutes, self.force, self.pin, self.topic = serial, minutes, force, pin, topic
         self.halt = False
 
     def run(self):
         try:
-            msg = phone.session(self.serial, "", self.minutes, log=lambda m: self.log.emit(self.serial, m), stop=lambda: self.halt,
+            msg = phone.session(self.serial, self.topic, self.minutes, log=lambda m: self.log.emit(self.serial, m), stop=lambda: self.halt,
                                 force=self.force, pin=self.pin)
         except Exception as exc:  # 화면에 쉬운 말로 보여 준다
             msg = "멈췄어요: " + str(exc)
@@ -143,6 +143,10 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         self.ck_runs: dict = {}
         self.ck_tests: set = set()
         self.ck_queue: list = []
+        self.ck_now_set: set = set()            # «지금 바로 시작»을 눌러 첫 회차를 기다리는 폰
+        self.ck_states: dict = {}               # 마지막으로 본 연결 상태 {고유번호: device…}
+        self.ck_sel = ""                        # 시험할 폰으로 직접 고른 폰
+        self.ck_scanning = False
         self.ck_day = ""
         self.stack = QStackedWidget()
         self.pages = {}
@@ -365,7 +369,7 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         self.stat_vals["made"].setText(f"{len(made)}편")
         steps = [("필요한 도구 설치", tools_ok, "settings"), ("AI 연동 (클로드 코드·코덱스)", ai_ok, "settings"),
                  ("첫 캐러셀 만들기", bool(made), "make"), ("폰 연결하고 등록하기", bool(phones), "phone"),
-                 ("쿠키작업 2분 시험해 보기", bool(self.s.get("cookie_tested")), "cookie")]
+                 ("쿠키작업 짧게 시험해 보기", bool(self.s.get("cookie_tested")), "cookie")]
         clear(self.check_box)
         done_all = all(ok for _, ok, _ in steps)
         self.check_title.setText("준비가 다 됐습니다!" if done_all else "시작하기 체크리스트")
@@ -1515,15 +1519,77 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
     def ck_cfg(self) -> dict:
         c = self.s.setdefault("cookie", {})
         for k, v in dict(v=2, phones={}, mode="random", start="07:00", end="23:30", per_day=[2, 4], minutes=[18, 32], parallel=3,
-                         fixed=[]).items():
+                         fixed=[], topic="all", words={}, test_min=2).items():
             c.setdefault(k, v)
+        if c["topic"] not in phone.TOPICS:
+            c["topic"] = "all"
         return c
+
+    def build_topic_card(self) -> QFrame:
+        """맨 위 «무엇을 볼까요?» — 카테고리는 접지 않고 큰 단추로 전부 보여 준다."""
+        self.ck_topic_b = {}
+        g = QGridLayout()
+        g.setSpacing(10)
+        for i, (k, (name, _w)) in enumerate(phone.TOPICS.items()):
+            b = QPushButton(name)
+            b.setObjectName("topic")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=k: self.ck_topic_pick(k))
+            self.ck_topic_b[k] = b
+            g.addWidget(b, i // 5, i % 5)
+        self.ck_words = QLineEdit()
+        self.ck_words.editingFinished.connect(self.ck_words_save)
+        self.ck_topic_msg = label("", "small")
+        self.ck_topic_draw()
+        return card(label("🎯 무엇을 볼까요?  카테고리를 하나 골라 주세요", "h2"), g,
+                    row(label("검색어", "h3", wrap=False), self.ck_words), self.ck_topic_msg)
+
+    def ck_topic_words(self) -> str:
+        """지금 카테고리로 둘러볼 검색어 (전체는 빈 글)."""
+        c = self.ck_cfg()
+        return "" if c["topic"] == "all" else c["words"].get(c["topic"], phone.TOPICS[c["topic"]][1])
+
+    def ck_topic_name(self) -> str:
+        c = self.ck_cfg()
+        name = phone.TOPICS[c["topic"]][0].split(" ", 1)[1]
+        tags = phone.tag_words(self.ck_topic_words())
+        if c["topic"] == "all" or tags:
+            return name + (f"({', '.join(tags[:3])})" if c["topic"] == "custom" else "")
+        return name + "(검색어가 비어 전체와 같아요)"
+
+    def ck_topic_draw(self):
+        c = self.ck_cfg()
+        for k, b in self.ck_topic_b.items():
+            b.setChecked(k == c["topic"])
+        every = c["topic"] == "all"
+        self.ck_words.setEnabled(not every)
+        self.ck_words.setText(self.ck_topic_words())
+        self.ck_words.setPlaceholderText("전체는 검색어 없이 인스타가 추천하는 릴스를 봐요" if every else "보고 싶은 낱말을 쉼표로 적어 주세요 — 예: 집밥, 반찬, 요리레시피")
+        self.ck_topic_msg.setText("카테고리를 고르면 그 검색어의 태그 글도 함께 둘러봐요." if every else
+                                  "이 검색어의 태그 글을 먼저 보고, 릴스를 보는 중간에도 다시 둘러봐요. 릴스 자체는 인스타가 골라 줘요. 바꾸면 다음 회차부터 적용돼요.")
+
+    def ck_topic_pick(self, key):
+        self.ck_cfg()["topic"] = key
+        save_settings(self.s)
+        self.ck_topic_draw()
+        self.ck_show_target()
+        if key == "custom":
+            self.ck_words.setFocus()
+
+    def ck_words_save(self):
+        c = self.ck_cfg()
+        if c["topic"] == "all":
+            return
+        c["words"][c["topic"]] = self.ck_words.text().strip()
+        save_settings(self.s)
+        self.ck_show_target()
 
     def build_cookie(self):
         c = self.ck_cfg()
+        topic_card = self.build_topic_card()
         self.ck_list = QVBoxLayout()
         self.ck_list.setSpacing(8)
-        self.ck_mode = seg([("random", "🎲 무작위 시각에"), ("fixed", "🕘 시각을 직접 정해서")], c["mode"], lambda k: self.ck_set("mode", k))
+        self.ck_mode = seg([("random", "🎲 무작위 시각"), ("fixed", "🕘 정한 시각")], c["mode"], lambda k: self.ck_set("mode", k))
         self.ck_sh, self.ck_sm, self.ck_eh, self.ck_em = (small_edit(x) for x in (c["start"][:2], c["start"][3:], c["end"][:2], c["end"][3:]))
         self.ck_n1, self.ck_n2 = small_edit(c["per_day"][0]), small_edit(c["per_day"][1])
         self.ck_m1, self.ck_m2 = small_edit(c["minutes"][0]), small_edit(c["minutes"][1])
@@ -1544,17 +1610,24 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
                     label("언제 돌릴까요?", "h2"), self.ck_mode[0], self.ck_rand, self.ck_fix,
                     row(label("한 번에 몇 분", "h3"), self.ck_m1, label("~", "sub"), self.ck_m2, label("분 (3~120)", "sub"), stretch=True),
                     row(label("동시에 돌릴 폰 수", "h3"), self.ck_par, label("대 (1~10)", "sub"), stretch=True),
-                    note("💡 폰 화면이 켜져 있으면(내가 쓰는 중) 그 회차는 15~40분 뒤로 미뤄요.<br>🔈 폰 소리는 자동으로 가장 작게 줄여요.", "warn"))
+                    note("💡 폰 화면이 켜져 있으면(내가 쓰는 중) 그 회차는 15~40분 뒤로 미뤄요. «지금 바로 시작»과 시험은 미루지 않아요.<br>🔈 폰 소리는 자동으로 가장 작게 줄여요.", "warn"))
         self.ck_pick = QComboBox()
+        self.ck_pick.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)      # 폰 이름이 길어도 칸이 창을 넓히지 않게
+        self.ck_pick.setMinimumContentsLength(6)
+        self.ck_pick.activated.connect(self.ck_pick_user)
+        self.ck_test_h = label("", "h3")
+        self.ck_test_b = button("", self.ck_test_menu, "soft")
+        self.ck_test_l = label("", "small")
+        self.ck_target = note("")
         self.ck_go = button("🍪 쿠키작업 시작", self.ck_toggle, "big")
         self.ck_now = button("⚡ 지금 바로 시작", lambda: self.ck_start(now=True), "soft")
         self.ck_plan_l = label("", "sub")
         self.ck_log = term(300)
-        right = col(card(label("실행", "h2"), label("먼저 2분만 시험해 보세요", "h3"),
-                         row(self.ck_pick, button("▶ 2분 시험", lambda: self.cookie_run(self.ck_pick.currentData(), 2, True), "soft")),
-                         label("폰 화면이 켜지고 인스타가 열려 릴스가 넘어가면 성공이에요. 2분 뒤 스스로 꺼져요.", "small"),
-                         self.ck_go, self.ck_now,
-                         label("<b>쿠키작업 시작</b> = 정해진 시각이 되면 돌아요. <b>지금 바로 시작</b> = 첫 회차를 지금 바로 돌리고(잘 되는지 바로 보여요) "
+        right = col(card(label("실행", "h2"), self.ck_test_h,
+                         row(self.ck_pick, self.ck_test_b),
+                         self.ck_test_l,
+                         self.ck_target, self.ck_go, self.ck_now,
+                         label("<b>쿠키작업 시작</b> = 정해진 시각이 되면 돌아요. <b>지금 바로 시작</b> = 왼쪽에서 켠 폰 중 연결된 폰의 첫 회차를 지금 바로 돌리고 "
                                "나머지는 정해진 대로 돌아요. 한 번 시작하면 <b>매일</b> 알아서 돌고, <b>이 프로그램을 끄면 같이 멈춰요</b> "
                                "(컴퓨터도 켜 둬야 해요).", "small"),
                          self.ck_plan_l),
@@ -1568,7 +1641,8 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         self.ck_timer.start(30000)
         self.ck_draw()
         return page(label("🍪 쿠키작업 — 계정 키우기", "h1"),
-                    label("등록한 폰으로 하루 여러 번 릴스를 보고 가끔 좋아요를 눌러요. 처음 값: 하루 2~4번, 한 번에 18~32분.", "sub"), cols)
+                    label("등록한 폰으로 하루 여러 번 릴스를 보고 가끔 좋아요를 눌러요. 처음 값: 하루 2~4번, 한 번에 18~32분.", "sub"),
+                    topic_card, cols)
 
     def ck_draw(self):
         c = self.ck_cfg()
@@ -1588,13 +1662,31 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             d = button("지우기", lambda i=i: self.ck_fix_del(i))
             d.setObjectName("danger")
             self.ck_fix_box.addWidget(row(label(f"{i + 1}회차", "h3"), hh, label("시", "sub"), mm, label("분", "sub"), d, stretch=True))
+        self.ck_draw_phones()
+        running = bool(self.s.get("cookie_auto"))
+        self.ck_go.setText("■ 멈추기" if running else "🍪 쿠키작업 시작")
+        self.ck_go.setObjectName("stop" if running else "big")
+        self.ck_go.setStyleSheet("")
+        self.ck_show_next()
+
+    def ck_is_on(self, serial) -> bool:
+        return self.ck_cfg()["phones"].get(serial, {}).get("on", True)
+
+    def ck_live(self, serial) -> bool:
+        return self.ck_states.get(serial) == "device"
+
+    def ck_state_text(self, serial) -> str:
+        return {"device": "연결됨", "unauthorized": "폰에서 허용 필요", None: "연결 안 됨"}.get(self.ck_states.get(serial), "연결 불안정")
+
+    def ck_draw_phones(self):
+        """폰 목록과 «시험할 폰» 칸. 직접 고른 폰은 다시 그려도 그대로 두고, 고른 적이 없으면 켜져 있고 연결된 폰을 고른다."""
         clear(self.ck_list)
         self.ck_pick.clear()
         reg = self.s.get("phones", {})
         if not reg:
             self.ck_list.addWidget(label("등록한 폰이 없어요. «📱 폰 연결»에서 먼저 등록해 주세요.", "sub"))
         for ser, p in reg.items():
-            self.ck_pick.addItem(p["name"], ser)
+            self.ck_pick.addItem(f"{'🟢' if self.ck_live(ser) else '⚪'} {p['name']} · {self.ck_state_text(ser)}", ser)
             f = QFrame()
             f.setObjectName("prow")
             h = QHBoxLayout(f)
@@ -1603,19 +1695,75 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             v.addWidget(label(f"<b>{p['name']}</b>"))
             v.addWidget(label(f"{ser} · " + ("잠금 PIN 있음" if p.get("pin") else "잠금 PIN 없음"), "small"))
             h.addLayout(v, 1)
-            h.addWidget(toggle("쿠키작업", c["phones"].get(ser, {}).get("on", True), lambda on, s=ser: self.ck_phone(s, on)))
+            r = QVBoxLayout()                   # 연결 표시를 스위치 밑에 두어 작은 창에서도 두 칸이 다 보이게
+            r.setSpacing(6)
+            r.addWidget(toggle("켜기", self.ck_is_on(ser), lambda on, s=ser: self.ck_phone(s, on)), 0, Qt.AlignHCenter)
+            r.addWidget(pill(self.ck_state_text(ser), "ok" if self.ck_live(ser) else "off"), 0, Qt.AlignHCenter)
+            h.addLayout(r)
             self.ck_list.addWidget(f)
-        running = bool(self.s.get("cookie_auto"))
-        self.ck_go.setText("■ 멈추기" if running else "🍪 쿠키작업 시작")
-        self.ck_go.setObjectName("stop" if running else "big")
-        self.ck_go.setStyleSheet("")
-        self.ck_show_next()
+        if self.ck_sel not in reg:
+            self.ck_sel = ""
+        want = self.ck_sel or max(reg, key=lambda s: (self.ck_live(s), self.ck_is_on(s)), default="")
+        self.ck_pick.setCurrentIndex(self.ck_pick.findData(want))
+        self.ck_show_target()
+
+    def ck_pick_user(self, _i):
+        self.ck_sel = self.ck_pick.currentData() or ""
+
+    def ck_show_target(self):
+        """단추를 누르기 전에 어느 폰이 어떤 카테고리로 도는지 보여 준다."""
+        n = self.ck_cfg()["test_min"]
+        self.ck_test_h.setText(f"먼저 {n}분만 시험해 보세요")
+        self.ck_test_b.setText(f"▶ {n}분 시험 ▾")
+        self.ck_test_l.setText(f"단추를 누르면 시험 시간을 고를 수 있어요. 이 칸에서 고른 폰 화면이 켜지고 릴스가 넘어가면 성공이에요. 고른 시간(지금 {n}분)이 지나면 스스로 꺼져요.")
+        on = [s for s in self.s.get("phones", {}) if self.ck_is_on(s)]
+        live = [self.phone_name(s) for s in on if self.ck_live(s)]
+        off = [self.phone_name(s) for s in on if not self.ck_live(s)]
+        text = f"📱 이번 대상: <b>{', '.join(live) or '없음 (켜져 있고 연결된 폰이 없어요)'}</b><br>🎯 카테고리: <b>{self.ck_topic_name()}</b>"
+        self.ck_target.setText(text + (f"<br>⚠️ 연결 안 돼 빠지는 폰: {', '.join(off)}" if off else ""))
 
     def ck_refresh(self):
         self.ck_draw()
+        self.ck_scan()
+
+    def ck_scan(self):
+        """연결 상태를 뒤에서 살펴 바뀌었을 때만 폰 목록을 다시 그린다."""
+        if self.ck_scanning:
+            return
+        self.ck_scanning = True
+
+        def done(r):
+            self.ck_scanning = False
+            self.ck_set_states(r or {})
+        self.run_bg(lambda say: phone.states(), done)
+
+    def ck_set_states(self, states):
+        if states != self.ck_states:
+            self.ck_states = states
+            self.ck_draw_phones()
+
+    def ck_check(self):
+        """시작 직전에 연결을 바로 확인한다."""
+        try:
+            now = phone.states()
+        except phone.PhoneError as exc:
+            self.ck_say(f"❌ {exc}")
+            now = {}
+        self.ck_set_states(now)
+
+    def ck_offline_msg(self, names) -> str:
+        live = [self.phone_name(s) for s in self.s.get("phones", {}) if self.ck_live(s)]
+        return (f"«{', '.join(names)}» 이(가) 컴퓨터에 연결돼 있지 않아 시작하지 않았어요. " +
+                (f"지금 연결된 폰: {', '.join(live)}" if live else "지금 연결된 등록 폰이 없어요. 케이블을 꽂아 주세요."))
 
     def ck_phone(self, serial, on):
         self.ck_cfg()["phones"][serial] = {"on": on}
+        if not on:                              # 끄면 돌고 있던 것도 바로 멈춘다
+            self.ck_now_set.discard(serial)
+            self.ck_queue = [x for x in self.ck_queue if x[1] != serial]
+            if serial in self.ck_runs:
+                self.ck_runs[serial][1].halt = True
+                self.ck_say(f"{self.phone_name(serial)} 스위치를 꺼서 멈추는 중")
         self.ck_changed()
 
     def ck_set(self, key, val):
@@ -1688,8 +1836,7 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             self.ck_start()
 
     def ck_start(self, now: bool = False, quiet: bool = False) -> tuple[bool, str]:
-        c = self.ck_cfg()
-        on = [s for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True)]
+        on = [s for s in self.s.get("phones", {}) if self.ck_is_on(s)]
         if not on:
             msg = "쿠키작업을 켠 등록 폰이 없어요"
             if not quiet:
@@ -1697,11 +1844,21 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             return False, msg
         if self.s.get("cookie_auto") and not now:
             return True, "쿠키작업이 이미 돌고 있어요"
+        self.ck_check()
+        live = [s for s in on if self.ck_live(s)]
+        if not live:
+            msg = self.ck_offline_msg([self.phone_name(s) for s in on])
+            self.ck_say("❌ " + msg)
+            if not quiet:
+                QMessageBox.information(self, "쿠키작업", msg)
+            return False, msg
+        if now:
+            self.ck_now_set = {s for s in live if s not in self.ck_runs}
         self.s["cookie_auto"] = True
         save_settings(self.s)
         self.ck_day = ""
-        self.ck_say("쿠키작업 시작" + (" — 첫 회차는 지금 바로" if now else ""))
-        self.cookie_tick(first_now=now)
+        self.ck_say("쿠키작업 시작" + (f" — 지금 바로: {', '.join(self.phone_name(s) for s in live)}" if now else ""))
+        self.cookie_tick()
         self.ck_draw()
         return True, "쿠키작업을 시작했어요"
 
@@ -1709,6 +1866,7 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         self.s["cookie_auto"] = False
         save_settings(self.s)
         self.ck_queue = []
+        self.ck_now_set.clear()
         for _th, wk in self.ck_runs.values():
             wk.halt = True
         self.ck_say("쿠키작업 멈춤")
@@ -1723,21 +1881,60 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         self.ck_plan_l.setText(("지금 도는 폰: " + now_run + " · " if now_run else "") +
                                (f"다음 차례: {self.phone_name(nxt[1])} " + time.strftime("%H:%M", time.localtime(nxt[0])) if nxt else "오늘 차례는 끝났어요."))
 
-    def cookie_run(self, serial, minutes, force):
+    def ck_test_menu(self):
+        """시험 단추 → 시간 고르기 → 바로 시작."""
+        m = QMenu(self)
+        cur = self.ck_cfg()["test_min"]
+        for n in (2, 5, 10, 15):
+            m.addAction(f"{'✓ ' if n == cur else ''}{n}분 시험", lambda n=n: self.ck_test_go(n))
+        m.addSeparator()
+        m.addAction(f"{'' if cur in (2, 5, 10, 15) else f'✓ {cur}분 · '}직접 입력…", self.ck_test_ask)
+        m.setMinimumWidth(self.ck_test_b.width())
+        m.setAttribute(Qt.WA_DeleteOnClose)
+        self.ck_menu = m
+        m.popup(self.ck_test_b.mapToGlobal(self.ck_test_b.rect().bottomLeft()))
+
+    def ck_test_ask(self):
+        n, ok = QInputDialog.getInt(self, "시험 시간", "몇 분 동안 시험할까요? (1~60분)", self.ck_cfg()["test_min"], 1, 60)
+        if ok:
+            self.ck_test_go(n)
+
+    def ck_test_go(self, minutes):
+        serial = self.ck_pick.currentData()     # 연결을 다시 살피기 전에 «화면에 보이는» 폰으로 정한다
+        self.ck_cfg()["test_min"] = minutes
+        save_settings(self.s)
+        self.ck_show_target()
+        self.cookie_test(serial, minutes)
+
+    def cookie_test(self, serial, minutes, quiet=False) -> tuple[bool, str]:
+        """짧은 시험. 연결 안 된 폰이면 시작하지 않는다(다른 폰으로 바꾸지도 않는다)."""
         if not serial:
-            QMessageBox.information(self, "쿠키작업", "등록한 폰이 없어요. «📱 폰 연결»을 먼저 해 주세요.")
-            return
+            msg = "등록한 폰이 없어요. «📱 폰 연결»을 먼저 해 주세요."
+        else:
+            self.ck_check()
+            msg = "" if self.ck_live(serial) else self.ck_offline_msg([self.phone_name(serial)])
+        if not msg and serial in self.ck_runs:
+            msg = f"{self.phone_name(serial)} 은(는) 이미 돌아가는 중이에요."
+        if msg:
+            self.ck_say("❌ " + msg)
+            if not quiet:
+                QMessageBox.information(self, "쿠키작업", msg)
+            return False, msg
+        self.cookie_run(serial, minutes, True, test=True)
+        return True, f"«{self.phone_name(serial)}» 로 {minutes}분 시험을 시작했어요"
+
+    def cookie_run(self, serial, minutes, force, test=False):
         if serial in self.ck_runs:
             self.ck_say(f"{self.phone_name(serial)} 은(는) 이미 돌아가는 중이에요.")
             return
-        self.ck_say(f"{self.phone_name(serial)} 시작 ({minutes:.0f}분)")
+        self.ck_say(f"{self.phone_name(serial)} {'시험 ' if test else ''}시작 ({minutes:.0f}분 · {self.ck_topic_name()})")
         th = QThread()
-        wk = CookieWorker(serial, minutes, force, self.s.get("phones", {}).get(serial, {}).get("pin", ""))
+        wk = CookieWorker(serial, minutes, force, self.s.get("phones", {}).get(serial, {}).get("pin", ""), self.ck_topic_words())
         wk.moveToThread(th)
         th.started.connect(wk.run)
         wk.log.connect(self.ck_wlog)
         wk.done.connect(self.cookie_done)
-        if force and minutes <= 2:
+        if test:
             self.ck_tests.add(serial)
         self.ck_runs[serial] = (th, wk)
         th.start()
@@ -1749,34 +1946,37 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
     def cookie_done(self, serial, msg):
         test = serial in self.ck_tests
         self.ck_tests.discard(serial)
-        th, _wk = self.ck_runs.pop(serial)
+        th, wk = self.ck_runs.pop(serial)
         th.quit()
         th.wait()
-        if msg == phone.IN_USE and self.s.get("cookie_auto"):
+        if msg == phone.IN_USE and self.s.get("cookie_auto") and not wk.halt:
             later = time.time() + random.uniform(15, 40) * 60
             self.ck_queue.append((later, serial, random.uniform(*self.ck_cfg()["minutes"])))
             self.ck_queue.sort()
             self.ck_say(f"{self.phone_name(serial)} {msg} — " + time.strftime("%H:%M", time.localtime(later)) + " 로 미뤘어요")
         else:
             self.ck_say(f"{self.phone_name(serial)} {msg}")
-        if test and msg.startswith("끝"):
+        if test and msg.startswith("끝") and not wk.halt:
             self.s["cookie_tested"] = True
             save_settings(self.s)
         self.ck_show_next()
+        if self.ck_now_set:                     # 동시에 돌릴 폰 수가 차서 기다리던 «지금 바로» 폰
+            self.cookie_tick()
 
-    def cookie_tick(self, first_now: bool = False):
+    def cookie_tick(self):
+        if self.stack.currentWidget() is self.cookie_pg:
+            self.ck_scan()
         if not self.s.get("cookie_auto"):
             return
         c = self.ck_cfg()
         today = time.strftime("%Y-%m-%d")
         if self.ck_day != today:
             self.ck_day = today
-            try:
-                live = {d.serial for d in phone.devices() if d.state == "device"} if phone.adb_path() else set()
-            except phone.PhoneError:
-                live = set()
-            serials = [s for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True) and s in live]
-            off = [self.phone_name(s) for s in self.s.get("phones", {}) if c["phones"].get(s, {}).get("on", True) and s not in live]
+            self.ck_check()
+            on = [s for s in self.s.get("phones", {}) if self.ck_is_on(s)]
+            serials = [s for s in on if self.ck_live(s)]
+            off = [self.phone_name(s) for s in on if not self.ck_live(s)]
+            self.ck_now_set &= set(serials)
             if off:
                 self.ck_say("❌ 연결 안 된 폰은 오늘 계획에서 뺐어요: " + ", ".join(off))
             h = lambda t: int(t[:2]) + int(t[3:]) / 60  # noqa: E731
@@ -1789,17 +1989,21 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             for t, s, m in self.ck_queue:
                 by.setdefault(s, []).append(time.strftime("%H:%M", time.localtime(t)) + f"({m:.0f}분)")
             self.ck_say("오늘 계획: " + ("; ".join(f"{self.phone_name(s)} " + ",".join(v) for s, v in by.items()) or "남은 차례 없음"))
-        if first_now and self.ck_queue:
-            t, s, m = self.ck_queue.pop(0)
-            self.ck_queue.insert(0, (time.time(), s, m))
         now = time.time()
+        for s in self.ck_now_set:               # «지금 바로» 폰은 저마다 첫 회차를 지금으로 당긴다(오늘 남은 차례가 없으면 새로 만든다)
+            first = next((x for x in self.ck_queue if x[1] == s), None)
+            if first:
+                self.ck_queue.remove(first)
+            self.ck_queue.append((min(now, first[0]) if first else now, s, first[2] if first else random.uniform(*c["minutes"])))
+        self.ck_queue.sort()
         for item in list(self.ck_queue):
             if item[0] > now or len(self.ck_runs) >= c["parallel"]:
                 continue
             if item[1] in self.ck_runs:
                 continue
             self.ck_queue.remove(item)
-            self.cookie_run(item[1], item[2], False)
+            self.cookie_run(item[1], item[2], item[1] in self.ck_now_set)     # 직접 눌러 시작한 회차는 «쓰는 중»이어도 미루지 않는다
+            self.ck_now_set.discard(item[1])
         self.ck_show_next()
 
     # ---------- 업데이트 ----------
