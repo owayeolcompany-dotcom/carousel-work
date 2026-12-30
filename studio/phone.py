@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,19 +153,91 @@ def _size(serial: str) -> tuple[int, int]:
     return (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
 
 
+def front(serial: str) -> str:
+    """맨 앞 화면 «앱/화면이름». 알 수 없으면(화면이 바뀌는 중) 빈 글. 알림창·잠금 화면은 «systemui»."""
+    out = _adb("shell", "dumpsys", "window", serial=serial)
+    cur = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([^}\s]+)", out)
+    if cur and "/" in cur.group(1):
+        return cur.group(1)
+    if cur and re.search(r"NotificationShade|StatusBar|Keyguard|Bouncer", cur.group(1)):
+        return "systemui"
+    app = re.search(r"mFocusedApp=ActivityRecord\{[^}]*?\s([\w.]+/[\w.$]+)", out)   # 인스타 안의 작은 창은 앱 이름이 없다
+    return app.group(1) if app else ""
+
+
+# ---------- 화면 읽기 ----------
+@dataclass
+class Item:
+    rid: str            # 단추의 고유 이름 (인스타가 붙인 것)
+    text: str
+    desc: str
+    cls: str
+    box: tuple[int, int, int, int]
+    selected: bool
+
+
+def parse_items(xml: str) -> list[Item]:
+    try:
+        root = ET.fromstring(xml.strip())
+    except ET.ParseError:
+        return []
+    out = []
+    for n in root.iter("node"):
+        a = n.attrib
+        b = [int(x) for x in re.findall(r"\d+", a.get("bounds", ""))]
+        if len(b) == 4 and b[2] > b[0] and b[3] > b[1]:
+            out.append(Item(a.get("resource-id", "").split("/")[-1], a.get("text", "").strip(), a.get("content-desc", "").strip(),
+                            a.get("class", ""), (b[0], b[1], b[2], b[3]), a.get("selected") == "true"))
+    return out
+
+
+_AD = re.compile(r"(광고|협찬|Sponsored|Ad)(\s|$|[·.,])")
+
+
+def is_ad(items: list[Item]) -> bool:
+    """화면에 광고가 조금이라도 보이면 True — 그 화면에서는 아무것도 누르지 않는다."""
+    return any("cta_container" in i.rid or _AD.match(i.text) or _AD.match(i.desc) for i in items)
+
+
+def comment_button(items: list[Item]) -> Item | None:
+    """진짜 댓글 단추만. «…님의 사진, 댓글 59개» 같은 게시물 전체 설명은 단추가 아니다."""
+    ids = ("row_feed_button_comment", "comment_button")
+    return next((i for i in items if i.rid in ids or i.desc in ("댓글", "댓글 달기", "Comment")), None)
+
+
+def like_button(items: list[Item]) -> Item | None:
+    """게시물의 좋아요 단추만(댓글에 달린 하트 제외). 이미 누른 것은 돌려주지 않는다(취소되니까)."""
+    b = next((i for i in items if i.rid in ("row_feed_button_like", "like_button")), None)
+    return None if b is None or b.selected or "취소" in b.desc or b.desc.lower().startswith(("unlike", "liked")) else b
+
+
+def comments_open(items: list[Item]) -> bool:
+    return any("comment_thread" in i.rid or "comment_composer" in i.rid or i.cls.endswith("EditText") for i in items)
+
+
 # ---------- 사람 같은 손동작 ----------
+AWAY = re.compile(r"leadads|browser|webview", re.I)      # 인스타 안이지만 광고가 연 화면
+LOST_MAX = 3                                             # 이만큼 잇달아 못 돌아오면 이유를 남기고 멈춘다
+
+
 class Hand:
-    def __init__(self, serial: str, log: Callable[[str], None], stop: Callable[[], bool]):
-        self.s, self.log, self.stop = serial, log, stop
+    def __init__(self, serial: str, log: Callable[[str], None], stop: Callable[[], bool], end: float = float("inf"), pin: str = ""):
+        self.s, self.log, self.stop, self.end, self.pin = serial, log, stop, end, pin
         self.w, self.h = _size(serial)
+        self.lost = 0           # 인스타를 벗어난 횟수
 
     def sh(self, *a: str):
         _adb("shell", *a, serial=self.s)
 
     def wait(self, a: float, b: float):
-        end = time.time() + random.uniform(a, b)
+        """정한 시간을 넘기지 않고 기다린다. 가만히 있으면 폰 화면이 저절로 꺼지므로(보통 30초) 틈틈이 깨워 둔다."""
+        end = min(time.time() + random.uniform(a, b), self.end)
+        poke = time.time() + 8
         while time.time() < end and not self.stop():
             time.sleep(0.2)
+            if time.time() >= poke:
+                self.sh("input", "keyevent", "224")
+                poke = time.time() + 8
 
     def _j(self, x: float, y: float, r: float = 0.04) -> tuple[int, int]:
         return (int(self.w * (x + random.uniform(-r, r))), int(self.h * (y + random.uniform(-r, r))))
@@ -179,25 +252,80 @@ class Hand:
         x2, y2 = self._j(0.5, 0.75, 0.06)
         self.sh("input", "swipe", str(x1), str(y1), str(x2), str(y2), str(random.randint(250, 600)))
 
-    def like(self):
-        x, y = self._j(0.5, 0.45, 0.12)
-        self.sh("input", "tap", str(x), str(y))
-        time.sleep(random.uniform(0.08, 0.16))
-        self.sh("input", "tap", str(x + random.randint(-6, 6)), str(y + random.randint(-6, 6)))
-
-    def tap_desc(self, words: tuple[str, ...]) -> bool:
-        """화면 요소 중 설명(content-desc)에 words 가 들어간 것을 눌러 본다."""
+    def items(self) -> list[Item]:
+        """지금 화면의 요소. 못 읽으면 빈 목록(지난번 화면을 다시 쓰지 않게 먼저 지운다)."""
+        self.sh("rm", "-f", "/sdcard/_ui.xml")
         self.sh("uiautomator", "dump", "/sdcard/_ui.xml")
-        xml = _adb("shell", "cat", "/sdcard/_ui.xml", serial=self.s)
-        for m in re.finditer(r'content-desc="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-            if any(w in m.group(1) for w in words):
-                x1, y1, x2, y2 = map(int, m.groups()[1:])
-                self.sh("input", "tap", str(random.randint(x1, max(x1, x2 - 1))), str(random.randint(y1, max(y1, y2 - 1))))
-                return True
+        return parse_items(_adb("shell", "cat", "/sdcard/_ui.xml", serial=self.s))
+
+    def tap(self, i: Item):
+        x1, y1, x2, y2 = i.box
+        dx, dy = (x2 - x1) // 4, (y2 - y1) // 4         # 가장자리는 옆 단추와 붙어 있어 가운데 쪽만
+        self.sh("input", "tap", str(random.randint(x1 + dx, x2 - dx)), str(random.randint(y1 + dy, y2 - dy)))
+
+    def like(self) -> bool:
+        items = self.items()
+        b = None if is_ad(items) else like_button(items)
+        if b:
+            self.tap(b)
+        return bool(b)
+
+    def peek_comments(self) -> bool:
+        """댓글창을 잠깐 열어 본다. 뒤로가기는 댓글창이 정말 열렸을 때만 누른다(아니면 인스타 밖으로 나간다)."""
+        items = self.items()
+        b = None if is_ad(items) else comment_button(items)
+        if not b:
+            return False
+        self.tap(b)
+        self.wait(1.5, 2.5)
+        if not self.inside() or not comments_open(self.items()):
+            return False
+        self.wait(3, 9)
+        for _ in range(2):                              # 자판이 떠 있으면 첫 번째는 자판만 닫힌다
+            self.sh("input", "keyevent", "4")
+            time.sleep(1)
+            if not comments_open(self.items()):
+                break
+        return True
+
+    def inside(self) -> bool:
+        """인스타가 맨 앞에 있나. 화면이 바뀌는 중이면 잠깐 더 본다."""
+        for _ in range(4):
+            now = front(self.s)
+            if now:
+                return now.startswith(IG + "/") and not AWAY.search(now)
+            time.sleep(0.5)
         return False
 
-    def back(self):
-        self.sh("input", "keyevent", "4")
+    def open_url(self, url: str):
+        """인스타 화면을 열고 정말 앞에 떴는지 본다. 잇달아 실패하면 다른 앱을 만지지 않게 멈춘다."""
+        for _ in range(LOST_MAX):
+            if self.stop():
+                return
+            if not unlock(self.s, self.pin):
+                raise PhoneError("폰이 잠겨서 이어 가지 못했어요")
+            self.sh("cmd", "statusbar", "collapse")
+            _open(self.s, url)
+            time.sleep(3)
+            if self.inside():
+                return
+        raise PhoneError(f"인스타로 돌아가지 못했어요 (지금 화면: {front(self.s) or '알 수 없음'})")
+
+    def open_reels(self):
+        self.open_url("https://www.instagram.com/reels/")
+        tab = next((i for i in self.items() if i.rid == "clips_tab"), None)
+        if tab and not tab.selected:                    # 주소로 열면 홈 화면에 머무는 폰이 있다
+            self.tap(tab)
+        self.wait(2, 4)
+
+    def ready(self) -> bool:
+        """누르거나 밀기 직전에 부른다. 인스타를 벗어났으면 릴스로 돌아온 뒤 False(하려던 동작은 버린다)."""
+        if self.inside():
+            return True
+        self.lost += 1
+        self.log(f"⚠️ 인스타를 벗어나 있어서 돌아가요 (있던 화면: {front(self.s) or '알 수 없음'})")
+        self.open_reels()
+        return False
 
 
 def _open(serial: str, url: str):
@@ -253,73 +381,90 @@ def session(serial: str, topic: str, minutes: float, log: Callable[[str], None],
     topic(쉼표로 여러 개)이 있으면 그 태그 글을 먼저 둘러보고, 릴스를 보는 중간중간에도 다시 둘러본다."""
     if not force and in_use(serial):
         return IN_USE
-    h = Hand(serial, log, stop)
     if not unlock(serial, pin):
         return "잠금을 못 풀었어요 — «폰 연결 → 등록한 폰»의 잠금 PIN 이 폰 비밀번호와 같은지 봐 주세요"
-    h.sh("cmd", "media_session", "volume", "--stream", "3", "--set", "0")  # 소리 0
-    tags = tag_words(topic)
     t0 = time.time()
     end = t0 + minutes * 60
+    h = Hand(serial, log, stop, end, pin)
+    tags = tag_words(topic)
     seen = likes = looked = 0
+
+    def going() -> bool:
+        return time.time() < end and not stop()
 
     def look_tag():
         tag = tags[looked % len(tags)]
         log(f"#{tag} 태그 둘러보기")
-        _open(serial, f"https://www.instagram.com/explore/tags/{urllib.parse.quote(tag)}/")
-        h.wait(3, 6)
+        h.open_url(f"https://www.instagram.com/explore/tags/{urllib.parse.quote(tag)}/")
+        h.wait(1, 3)
         for _ in range(random.randint(3, 6)):
-            if time.time() >= end or h.stop():
+            if not going() or not h.ready():
                 break
             h.swipe_up()
             h.wait(1.5, 5)
 
-    def open_reels():
-        _open(serial, "https://www.instagram.com/reels/")
-        h.wait(3, 6)
-
-    if tags:
-        random.shuffle(tags)
-        look_tag()
-        looked += 1
-    log("릴스 보기 시작")
-    open_reels()
-    next_tag = random.randint(5, 9)
-    while time.time() < end and not h.stop():
-        if tags and seen >= next_tag:
+    try:
+        h.sh("cmd", "media_session", "volume", "--stream", "3", "--set", "0")  # 소리 0
+        if tags:
+            random.shuffle(tags)
             look_tag()
             looked += 1
-            next_tag = seen + random.randint(5, 9)
-            open_reels()
-            continue
-        seen += 1
-        r = random.random()
-        if r < 0.30:
-            h.wait(0.8, 2.5)            # 바로 넘기기
-        elif r < 0.80:
-            h.wait(3, 12)               # 몇 초 보다 넘기기
-        else:
-            h.wait(15, 40)              # 끝까지 보기
-        a = random.random()
-        if a < 0.08:
-            h.like()
-            likes += 1
-            log(f"{seen}번째 영상 좋아요")
-            h.wait(0.8, 2)
-        elif a < 0.13:
-            if h.tap_desc(("Comment", "댓글")):
-                log(f"{seen}번째 영상 댓글창 열어 보기")
-                h.wait(3, 9)
-                h.back()
+        log("릴스 보기 시작")
+        h.open_reels()
+        next_tag = random.randint(5, 9)
+        while going():
+            if tags and seen >= next_tag:
+                look_tag()
+                looked += 1
+                next_tag = seen + random.randint(5, 9)
+                if going():
+                    h.open_reels()
+                continue
+            seen += 1
+            r = random.random()
+            if r < 0.30:
+                h.wait(0.8, 2.5)            # 바로 넘기기
+            elif r < 0.80:
+                h.wait(3, 12)               # 몇 초 보다 넘기기
+            else:
+                h.wait(15, 40)              # 끝까지 보기
+            if not going():
+                break
+            if not h.ready():
+                continue
+            a = random.random()
+            if a < 0.08:
+                if h.like():
+                    likes += 1
+                    log(f"{seen}번째 영상 좋아요")
                 h.wait(0.8, 2)
-        elif a < 0.18:
-            h.wait(4, 12)               # 잠깐 멈추기
-        elif a < 0.22:
-            h.swipe_back()              # 이전 영상으로 살짝 돌아가기
-            h.wait(2, 6)
-        h.swipe_up()
-    h.sh("am", "force-stop", IG)
-    h.sh("input", "keyevent", "223")                       # 화면 끄기
-    return f"끝: {(time.time() - t0) / 60:.0f}분, 릴스 {seen}개, 좋아요 {likes}" + (f", 태그 {looked}번" if tags else "")
+            elif a < 0.13:
+                if h.peek_comments():
+                    log(f"{seen}번째 영상 댓글창 열어 보기")
+                h.wait(0.8, 2)
+            elif a < 0.18:
+                h.wait(4, 12)               # 잠깐 멈추기
+            elif a < 0.22:
+                h.swipe_back()              # 이전 영상으로 살짝 돌아가기
+                h.wait(2, 6)
+            if going() and h.ready():
+                h.swipe_up()
+    except PhoneError as exc:
+        raise PhoneError(f"{exc} — {minutes:.0f}분 중 {(time.time() - t0) / 60:.1f}분에 멈춤") from exc
+    finally:
+        _close(serial, log)
+    return (f"끝: {(time.time() - t0) / 60:.0f}분, 릴스 {seen}개, 좋아요 {likes}" + (f", 태그 {looked}번" if tags else "") +
+            (f", 인스타로 되돌아온 횟수 {h.lost}" if h.lost else ""))
+
+
+def _close(serial: str, log: Callable[[str], None]):
+    """화면을 먼저 끄고 인스타를 닫는다 — 거꾸로 하면 뒤에 있던 다른 앱이 드러난다."""
+    try:
+        _adb("shell", "input", "keyevent", "223", serial=serial)
+        time.sleep(1)
+        _adb("shell", "am", "force-stop", IG, serial=serial)
+    except PhoneError as exc:                               # 연결이 끊긴 경우 — 원래 멈춘 이유를 가리지 않는다
+        log(f"❌ 폰 화면을 끄지 못했어요: {exc}")
 
 
 # ---------- 하루 일정 ----------

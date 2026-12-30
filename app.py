@@ -58,6 +58,9 @@ class Worker(QObject):
             self.failed.emit(str(exc))
 
 
+CK_LOG = pipeline.DATA / "쿠키작업_기록.txt"
+
+
 class CookieWorker(QObject):
     log = Signal(str, str)          # 폰, 글
     done = Signal(str, str)         # 폰, 결과
@@ -1828,6 +1831,11 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
         color = "#22C55E" if msg.startswith(("끝", "✅")) or " 끝:" in msg else ("#F87171" if ("❌" in msg or "못" in msg) else "")
         safe = (stamp() + msg).replace("&", "&amp;").replace("<", "&lt;")
         self.ck_log.appendHtml(f'<span style="color:{color}">{safe}</span>' if color else safe)
+        CK_LOG.parent.mkdir(parents=True, exist_ok=True)        # 화면 기록은 끄면 사라지므로 파일에도 남긴다
+        if CK_LOG.is_file() and CK_LOG.stat().st_size > 1_000_000:
+            CK_LOG.replace(CK_LOG.with_name("쿠키작업_기록_지난것.txt"))
+        with CK_LOG.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
 
     def ck_toggle(self):
         if self.s.get("cookie_auto"):
@@ -1956,6 +1964,8 @@ class Main(QMainWindow, SchedMixin, PhoneUpMixin, PcUpMixin, OneClickMixin, Comm
             self.ck_say(f"{self.phone_name(serial)} {msg} — " + time.strftime("%H:%M", time.localtime(later)) + " 로 미뤘어요")
         else:
             self.ck_say(f"{self.phone_name(serial)} {msg}")
+        if wk.halt:
+            self.ck_say(f"{self.phone_name(serial)} 직접 멈춰서 정한 시간 전에 끝났어요")
         if test and msg.startswith("끝") and not wk.halt:
             self.s["cookie_tested"] = True
             save_settings(self.s)

@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import copy
 import os
+import re
+import tempfile
 import time
 import types
 import unittest
 import urllib.parse
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -19,9 +22,13 @@ NAMES = {A: "1번폰", B: "4번폰", C: "3번폰", D: "2번폰"}
 QT = app.QApplication.instance() or app.QApplication([])
 
 
+IG_MAIN = phone.IG + "/com.instagram.mainactivity.InstagramMainActivity"
+
+
 class FakeAdb:
     def __init__(self, live=(), awake=False):
         self.st = {s: "device" for s in live}
+        self.app = IG_MAIN              # 맨 앞 화면
         self.awake, self.sent = awake, []
 
     def run(self, cmd, **_kw):
@@ -41,6 +48,10 @@ class FakeAdb:
         j = " ".join(a)
         if "dumpsys power" in j:
             return out("mWakefulness=" + ("Awake" if self.awake else "Asleep"))
+        if "dumpsys window" in j:
+            return out(f"  mCurrentFocus=Window{{1a u0 {self.app}}}\n")
+        if "am start" in j:
+            self.app = IG_MAIN
         if "wm size" in j:
             return out("Physical size: 1080x2340")
         if "cat /sdcard" in j:
@@ -125,6 +136,167 @@ class Engine(unittest.TestCase):
             self.assertEqual({d.serial: d.state for d in phone.devices()}, {D: "device", A: "offline"})
 
 
+def node(rid="", desc="", box=(0, 0, 100, 100), text="", cls="android.view.View", selected=False):
+    return (f'<node text="{text}" resource-id="{phone.IG}:id/{rid}" class="{cls}" content-desc="{desc}" selected="{str(selected).lower()}" '
+            f'bounds="[{box[0]},{box[1]}][{box[2]},{box[3]}]"/>')
+
+
+def screen(*nodes):
+    return "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" + "".join(nodes) + "</hierarchy>"
+
+
+# 2026-12-30 실제 폰(인스타 460)에서 광고가 열렸던 화면 그대로의 이름·자리
+AD_PHOTO = node("row_feed_photo_imageview", "광고 가게님의 사진, 좋아요 1,271개, 댓글 59개", (0, 100, 1080, 1273))
+CTA = node("cta_container", "", (0, 1274, 1080, 1398))
+LIKE = node("row_feed_button_like", "좋아요", (34, 1428, 102, 1496))
+COMMENT = node("row_feed_button_comment", "댓글 달기", (233, 1398, 301, 1527))
+REEL_POST = node("row_feed_photo_imageview", "추천 누구님의 릴스, 좋아요 24개, 댓글 395개, 12월 22일", (0, 100, 1080, 1273))
+HOME_TABS = node("feed_tab", "홈", (56, 2070, 249, 2205), selected=True) + node("clips_tab", "릴스", (249, 2070, 442, 2205))
+SHEET = node("layout_comment_thread_edittext", "", (100, 2100, 900, 2200), cls="android.widget.EditText")
+
+
+class LivePhone(FakeAdb):
+    """화면이 저절로 꺼지고, 누른 자리에 따라 화면이 바뀌는 가짜 폰."""
+    SLEEP = 30
+
+    def __init__(self, clock, feed, opens=True):
+        super().__init__([D])
+        self.clock, self.feed, self.opens = clock, feed, opens
+        self.home, self.sheet, self.awake, self.last = True, False, True, clock.t
+        self.slept, self.wrong, self.ads = 0, [], 0
+        self.app = "com.android.settings/.Settings"
+
+    def run(self, cmd, **kw):
+        j = " ".join(cmd[3:])
+        self.clock.t += 0.1
+        if self.awake and self.clock.t - self.last > self.SLEEP:
+            self.awake, self.slept = False, self.slept + 1
+        inp = "shell input" in j
+        if inp and "keyevent 223" in j:
+            self.awake = False
+        elif inp and (self.awake or "keyevent 224" in j):
+            self.awake, self.last = True, self.clock.t
+        if inp and "keyevent" not in j and not self.app.startswith(phone.IG):
+            self.wrong.append((self.app, j))
+        m = re.search(r"input tap (\d+) (\d+)", j)
+        if m and self.app == IG_MAIN and not self.sheet:
+            x, y = int(m[1]), int(m[2])
+            if 249 <= x <= 442 and y >= 2070:
+                self.home = False
+            elif 233 <= x <= 301 and 1398 <= y <= 1527:
+                self.sheet = self.opens
+            elif y < 1398 and "광고" in self.feed:
+                self.app, self.ads = "com.android.chrome/.Main", self.ads + 1
+        if "keyevent 4" in j:
+            if self.sheet:
+                self.sheet = False
+            else:
+                self.app = "com.android.settings/.Settings"
+        if "am start" in j:
+            self.sheet = False
+        if "force-stop" in j:
+            self.app = "com.android.settings/.Settings"
+        r = super().run(cmd, **kw)
+        if "cat /sdcard" in j:
+            r = types.SimpleNamespace(stdout=screen(SHEET if self.sheet else self.feed + (HOME_TABS if self.home else "")), stderr="", returncode=0)
+        return r
+
+
+class StayInside(unittest.TestCase):
+    """광고를 누르지 않고, 인스타 안에 머물고, 정한 시간을 채운다."""
+
+    def go(self, feed, minutes=10, opens=True, topic="", hook=None, seed=0):
+        clock = Clock()
+        adb = LivePhone(clock, feed, opens)
+        if hook:
+            hook(adb, clock)
+        logs = []
+        phone.random.seed(seed)
+        with patch.object(phone, "time", clock), patch.object(phone, "adb_path", lambda: "adb"), patch.object(phone.subprocess, "run", adb.run):
+            t0 = clock.t
+            try:
+                msg = phone.session(D, topic, minutes, logs.append, force=True)
+            except phone.PhoneError as exc:
+                msg = str(exc)
+        return adb, msg, logs, (clock.t - t0) / 60
+
+    def test_real_ad_screen_has_no_target(self):
+        items = phone.parse_items(screen(AD_PHOTO, CTA, LIKE, COMMENT, HOME_TABS))
+        self.assertTrue(phone.is_ad(items))
+        self.assertEqual(phone.comment_button(items).box, (233, 1398, 301, 1527))
+        self.assertIsNone(phone.comment_button(phone.parse_items(screen(AD_PHOTO, REEL_POST))))
+        self.assertFalse(phone.is_ad(phone.parse_items(screen(REEL_POST, LIKE, COMMENT, node(desc="Adele님의 프로필")))))
+
+    def test_liked_post_is_not_unliked(self):
+        for n in (node("like_button", "좋아요 취소"), node("like_button", "Unlike"), node("like_button", "좋아요", selected=True)):
+            self.assertIsNone(phone.like_button(phone.parse_items(screen(n))))
+
+    def test_ads_are_never_tapped(self):
+        for seed in range(12):
+            adb, msg, _, _ = self.go(AD_PHOTO + CTA + LIKE + COMMENT, seed=seed)
+            self.assertEqual((adb.ads, adb.wrong), (0, []))
+            self.assertTrue(msg.startswith("끝: 10분"), msg)
+            self.assertNotIn("되돌아온", msg)
+
+    def test_full_time_without_screen_timeout(self):
+        for minutes in (2, 5, 10):
+            for seed in range(6):
+                adb, msg, _, took = self.go(REEL_POST + LIKE + COMMENT, minutes, seed=seed)
+                self.assertEqual((adb.slept, adb.wrong), (0, []))
+                self.assertTrue(minutes <= took < minutes + 0.6, (minutes, took))
+                self.assertFalse(adb.home)                          # 홈이 아니라 릴스 탭에서 돈다
+
+    def test_comment_and_back(self):
+        used = 0
+        for seed in range(12):
+            for opens in (True, False):                             # 댓글창이 안 열리면 뒤로가기도 없다
+                adb, msg, logs, _ = self.go(REEL_POST + LIKE + COMMENT, opens=opens, seed=seed)
+                backs = [c for _s, c in adb.sent if c.endswith("keyevent 4")]
+                self.assertNotIn("되돌아온", msg)
+                if opens:
+                    used += len(backs)
+                    self.assertEqual(len(backs), sum("댓글창" in x for x in logs))
+                else:
+                    self.assertEqual(backs, [])
+        self.assertGreater(used, 0)
+
+    def test_comes_back_when_pushed_out(self):
+        def hook(adb, clock):
+            real, out_at = adb.run, [clock.t + 60, clock.t + 200]
+
+            def run(cmd, **kw):
+                if out_at and clock.t > out_at[0] and "dumpsys window" in " ".join(cmd):
+                    out_at.pop(0)
+                    adb.app = "com.android.chrome/.Main"
+                return real(cmd, **kw)
+            adb.run = run
+        adb, msg, logs, _ = self.go(REEL_POST, hook=hook)
+        self.assertEqual(adb.wrong, [])
+        self.assertIn("되돌아온 횟수 2", msg)
+        self.assertTrue(any("com.android.chrome" in x for x in logs))
+
+    def test_gives_up_with_reason(self):
+        def hook(adb, _clock):
+            real = adb.run
+
+            def run(cmd, **kw):
+                r = real(cmd, **kw)
+                adb.app = "com.android.chrome/.Main"
+                return r
+            adb.run = run
+        adb, msg, _, took = self.go(REEL_POST, hook=hook)
+        self.assertIn("돌아가지 못했어요", msg)
+        self.assertIn("com.android.chrome", msg)
+        self.assertIn("10분 중", msg)
+        self.assertLess(took, 1)
+        self.assertEqual(adb.wrong, [])
+        self.assertIn("keyevent 223", adb.sent[-2][1])
+
+    def test_screen_goes_off_before_closing(self):
+        adb, _, _, _ = self.go(REEL_POST, 2)
+        self.assertEqual([c for _s, c in adb.sent[-2:]], ["shell input keyevent 223", f"shell am force-stop {phone.IG}"])
+
+
 class Upload(unittest.TestCase):
     def setUp(self):
         self.adb = FakeAdb([D])
@@ -186,7 +358,10 @@ class Screen(unittest.TestCase):
                 time.sleep(0.01)
             return "끝: 0분, 릴스 1개, 좋아요 0"
         self.finish = set()
-        ps = [patch.object(phone, "session", session), patch.object(app, "load_settings", lambda: copy.deepcopy(s)),
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ck_file = Path(tmp.name) / "기록.txt"
+        ps = [patch.object(app, "CK_LOG", self.ck_file), patch.object(phone, "session", session), patch.object(app, "load_settings", lambda: copy.deepcopy(s)),
               patch.object(app.QMessageBox, "information", lambda *a: self.box.append(a[-1])),
               patch.object(app.Main, "run_update", lambda *a, **k: None),
               patch.object(app.Main, "refresh_design", lambda *a: None)]     # 표지 미리보기 그리기(몇 초)는 이 검사와 상관없다
@@ -366,6 +541,16 @@ class Screen(unittest.TestCase):
             w.ck_test_ask()
         self.until(lambda: self.calls)
         self.assertEqual(self.calls[0].minutes, 37)
+
+    def test_log_is_kept_in_file(self):
+        w = self.make()
+        w.cookie_test(D, 5)
+        self.until(lambda: self.calls)
+        w.ck_stop_all()
+        self.until(lambda: not w.ck_runs)
+        text = self.ck_file.read_text(encoding="utf-8")
+        for want in ("2번폰 시험 시작 (5분", "끝: 0분", "직접 멈춰서"):
+            self.assertIn(want, text)
 
     def test_stopped_test_is_not_a_pass(self):
         w = self.make()
